@@ -53,7 +53,7 @@ class _WatchViewportState extends State<WatchViewport>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (widget.feed == null) {
+    if (widget.feed == null && !Platform.isWindows) {
       final ble = BleManager();
       _posePoller = ImuPosePoller(
         read: () async =>
@@ -328,9 +328,7 @@ class _WatchViewportState extends State<WatchViewport>
                     Text(
                       poller.enabled
                           ? '姿态来自手表，屏幕为本地预览'
-                          : (Platform.isWindows || Platform.isAndroid)
-                              ? '本地 NanoUI'
-                              : '模型预览',
+                           : '模型预览',
                       style: const TextStyle(fontSize: 11),
                     ),
                     TextButton.icon(
