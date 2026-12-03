@@ -1,4 +1,51 @@
-# 候选包与回退包
+# GitHub 发布、候选包与回退包
+
+## 正式发布流程
+
+1. **冻结来源。** 记录发布标签、源码完整提交、工具版本和工坊 Docker 镜像
+   ID。保留各制品的实际来源；若固件复用较早提交的候选，保留原提交和回执，
+   不把它改记成发布标签所指的提交。
+2. **构建产品包。** 按[工坊打包流程](../sdk/workshop/README.md)生成 Windows
+   安装程序，不以裸 EXE 或更新 ZIP 替代。安装后用空白工坊工程核对预览
+   到双芯片候选包；发布说明注明旧工坊工程不会自动
+   更新源码。固件只打包 `stm32-product` 和 `bw16-product`，构建输出均须
+   为 `sdk_app=false`。按[固件发布规范](../sdk/workshop/firmware-release.md)
+   生成清单，要求双端构建回执并核对镜像、源码指纹和所有文件哈希。
+3. **签名。** 维护者在项目的受控签名环境中保管 Android 发布签名和固件
+   P-256 签名，分别设置访问权限和备份。首次发布前登记负责人、备份恢复
+   流程和两个公开指纹；没有已登记的签名环境，不使用调试签名冒充正式版。
+   用固件签名生成 `manifest.sig`，签名后不再改动 `manifest.json`；
+   APK 内置对应的 `CRABIT_PUBLIC_FIRMWARE_KEY` 和已核对的 BW16 RAM loader。
+   用 `apksigner verify --print-certs` 核对 APK 的实际签名证书；有上一正式版
+   时核对证书和应用 ID 兼容，且新 `versionCode` 严格大于旧版。
+4. **准备 GitHub 更新。** 正式 APK 构建时显式配置
+   `CRABIT_APP_UPDATE_URL=https://github.com/cusrul/Crabit/releases/latest/download/app-update.json`。
+   `app-update.json` 中 Android 项指向本次**签名后**的 APK，记录其实际字节数、
+   SHA-256 和 APK 内版本，用明确的 `/releases/download/<tag>/...` HTTPS URL。
+   测试预发布使用专属标签，不占用 `latest`。任何设为 `latest` 的正式版本
+   都必须带可用的更新清单；单独发布固件不能把旧客户端的更新地址变成 404。
+5. **上传并复核。** 先在 GitHub Release 草稿中核对标签、目标提交和资产
+   列表；公开前确定验收结果及尚未覆盖的场景。公开后从 GitHub 再下载，
+   对照本地签名制品复核字节数、SHA-256、验签和地址。标签与固件资产
+   不原地替换；发现问题保留证据，修复后用新标签发布。
+
+首次正式 APK 不能覆盖不同签名的测试 APK。首个正式版可以验 GitHub 下载
+和烧录；应用内升级须用已安装的正式基线，从 GitHub 下载并安装更高
+`versionCode` 的同签名包，再核对安装后版本。本地 HTTP、ADB 安装或 Windows
+USB 烧录成功，都不能替代这两项验收。
+
+### 每次发行要归档的信息
+
+| 归档位置 | 保存内容 |
+| --- | --- |
+| GitHub Release 或版本库 | 发布标签与源码完整 SHA、各制品来源 SHA、工具版本、Docker 镜像 ID、制品文件名/字节数/SHA-256、两份发布清单与固件签名、Android 应用 ID/`versionCode`/签名证书 SHA-256、固件发布公钥 SHA-256、更新地址、已测与未测项。 |
+| 维护者受控记录 | 签名负责人或值班角色、密钥托管引用、备份与恢复核验记录、原始构建回执和验收证据。实机证据记录受测版本、设备型号、写入范围和结果；私人设备标识不放公开仓。 |
+
+不要保存私钥、口令、本机绝对路径或个人信息到 GitHub。验收记录分别标明
+Windows 安装与工坊、Windows IMU 浮窗、GitHub 固件 OTG、GitHub 应用内升级
+的通过、失败或未测；不能用其中一项代替另一项。
+
+## 候选包与回退包
 
 当前不把编译成功的源码快照称为稳定发行版。发行资料分为两类：
 
