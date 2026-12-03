@@ -39,6 +39,15 @@ val prepareBw16Loader by tasks.registering {
 }
 
 val publicFirmwareKey = providers.environmentVariable("CRABIT_PUBLIC_FIRMWARE_KEY")
+val unsignedRelease = providers.environmentVariable("CRABIT_ANDROID_UNSIGNED_RELEASE").orNull
+check(unsignedRelease == null || unsignedRelease == "1") {
+    "CRABIT_ANDROID_UNSIGNED_RELEASE must be unset or 1"
+}
+if (unsignedRelease == "1") {
+    check(!bw16LoaderSource.orNull.isNullOrBlank() && !publicFirmwareKey.orNull.isNullOrBlank()) {
+        "Unsigned release requires CRABIT_BW16_LOADER and CRABIT_PUBLIC_FIRMWARE_KEY"
+    }
+}
 val publicFirmwareAssets = layout.buildDirectory.dir("generated/publicFirmwareAssets")
 val preparePublicFirmwareKey by tasks.registering {
     inputs.property("keySource", publicFirmwareKey.orElse(""))
@@ -118,9 +127,9 @@ android {
             }
         }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (unsignedRelease != "1") {
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 }

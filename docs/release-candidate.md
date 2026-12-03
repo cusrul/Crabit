@@ -16,10 +16,18 @@
    流程和两个公开指纹；没有已登记的签名环境，不使用调试签名冒充正式版。
    用固件签名生成 `manifest.sig`，签名后不再改动 `manifest.json`；
    APK 内置对应的 `CRABIT_PUBLIC_FIRMWARE_KEY` 和已核对的 BW16 RAM loader。
+   正式候选设置 `CRABIT_ANDROID_UNSIGNED_RELEASE=1`，使用
+   `flutter build apk --release --build-name=<版本> --build-number=<版本号>`
+   加上下一步的 `--dart-define`。该模式要求设置 `CRABIT_BW16_LOADER` 和
+   `CRABIT_PUBLIC_FIRMWARE_KEY`，输出交由受控签名环境处理，不分发未签名包。
+   不设置该开关仍是原来的本地调试签名构建，不可发布。
    用 `apksigner verify --print-certs` 核对 APK 的实际签名证书；有上一正式版
    时核对证书和应用 ID 兼容，且新 `versionCode` 严格大于旧版。
+   用 APK 内的 `assets/public-firmware/publisher.der` 核验最终固件清单：
+   `openssl dgst -sha256 -keyform DER -verify publisher.der -signature manifest.sig manifest.json`。
+   默认测试公钥不能作为正式发布公钥。
 4. **准备 GitHub 更新。** 正式 APK 构建时显式配置
-   `CRABIT_APP_UPDATE_URL=https://github.com/cusrul/Crabit/releases/latest/download/app-update.json`。
+   `--dart-define=CRABIT_APP_UPDATE_URL=https://github.com/cusrul/Crabit/releases/latest/download/app-update.json`。
    `app-update.json` 中 Android 项指向本次**签名后**的 APK，记录其实际字节数、
    SHA-256 和 APK 内版本，用明确的 `/releases/download/<tag>/...` HTTPS URL。
    测试预发布使用专属标签，不占用 `latest`。任何设为 `latest` 的正式版本
