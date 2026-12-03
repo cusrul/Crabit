@@ -19,16 +19,17 @@ extern "C" {
 #include "Protocol.h"
 #include "config.h"
 #include "ble_auth.local.h"
+#include "src/diagnostic_trace.h"
 
 // Fixed UART stages are sent by the Arduino loop before SDK entry.
 #ifndef CRABIT_BW16_DIAG_CHECKPOINTS
-#define CRABIT_BW16_DIAG_CHECKPOINTS 1
+#define CRABIT_BW16_DIAG_CHECKPOINTS 0
 #endif
 
 // Temporary cold-START admission test. UI requestStart()/PAIR DIAG is unchanged.
-// Default is explicit for Arduino IDE; override 0 restores companion startup.
+// Opt in only when investigating command admission.
 #ifndef CRABIT_BW16_DIAG_START_ADMISSION_ONLY
-#define CRABIT_BW16_DIAG_START_ADMISSION_ONLY 1
+#define CRABIT_BW16_DIAG_START_ADMISSION_ONLY 0
 #endif
 
 namespace RadioSvc { void flushUartEvents(); } // Module-local writer helper.
@@ -77,10 +78,13 @@ enum RadioTraceStage : uint8_t {
     TRACE_BLE_INIT_BEGIN, TRACE_BLE_INIT_DONE, TRACE_PERIPH_BEGIN, TRACE_PERIPH_DONE,
     TRACE_CMD_QUEUED, TRACE_CMD_REJECTED
 };
+#if CRABIT_BW16_DIAG_LEGACY_UART || CRABIT_BW16_DIAG_ATTACH_TRACE
 struct RadioTraceEvent { uint16_t request_id; RadioTraceStage stage; };
 QueueHandle_t g_trace_queue = NULL;
 volatile bool g_trace_overflow = false;
+#endif
 
+#if CRABIT_BW16_DIAG_LEGACY_UART || CRABIT_BW16_DIAG_ATTACH_TRACE || CRABIT_BW16_DIAG_CHECKPOINTS
 const char* radioTraceText(RadioTraceStage stage) {
     switch (stage) {
         case TRACE_CMD_RX: return "CMD_RX";
@@ -95,6 +99,22 @@ const char* radioTraceText(RadioTraceStage stage) {
         case TRACE_CMD_REJECTED: return "CMD_REJECTED";
     }
     return "CMD_RX";
+}
+#endif
+
+void recordRadioTrace(RadioTraceStage stage, uint16_t request_id) {
+#if CRABIT_BW16_DIAG_HISTORY
+    using E = Bw16Diag::Event;
+    static constexpr E events[] = {
+        E::CommandRx, E::StartOwner, E::PrefsBegin, E::PrefsDone,
+        E::BleInitBegin, E::BleInitDone, E::PeripheralBegin, E::PeripheralDone,
+        E::CommandQueued, E::CommandRejected,
+    };
+    static_assert(sizeof(events) / sizeof(events[0]) == TRACE_CMD_REJECTED + 1, "radio trace mapping");
+    Bw16Diag::record(events[stage], request_id);
+#else
+    (void)stage; (void)request_id;
+#endif
 }
 
 struct RadioCommand {
@@ -278,11 +298,16 @@ void publishCompanionStatus(const char* status, uint16_t session_id) {
 }
 
 bool enqueueRadioTrace(RadioTraceStage stage, uint16_t request_id) {
+    recordRadioTrace(stage, request_id);
+#if CRABIT_BW16_DIAG_LEGACY_UART || CRABIT_BW16_DIAG_ATTACH_TRACE
     if (!g_trace_queue) return false;
     const RadioTraceEvent event{request_id, stage};
     if (xQueueSend(g_trace_queue, &event, 0) == pdTRUE) return true;
     g_trace_overflow = true;
     return false;
+#else
+    return true;
+#endif
 }
 
 void setState(RadioSvc::State state) {
@@ -300,19 +325,27 @@ bool radioCheckpoint(RadioTraceStage stage, uint16_t request_id, uint32_t genera
     if (!g_loop_owner || xTaskGetCurrentTaskHandle() != g_loop_owner ||
             !generationIsCurrent(generation) || g_state != RadioSvc::STARTING ||
             (int32_t)(millis() - g_start_deadline_ms) >= 0) return false;
-    if (!CRABIT_BW16_DIAG_CHECKPOINTS || !g_companion_active) {
+#if CRABIT_BW16_DIAG_CHECKPOINTS
+    if (!g_companion_active) {
         enqueueRadioTrace(stage, request_id);
         return true;
     }
+    recordRadioTrace(stage, request_id);
     if (!CrabitLink::send(Topics::DiagRadio, radioTraceText(stage), request_id)) return false;
     // LOGUART flush is a no-op. This is driver acceptance, not a remote ACK.
     return generationIsCurrent(generation) && g_state == RadioSvc::STARTING &&
         (int32_t)(millis() - g_start_deadline_ms) < 0;
+#else
+    enqueueRadioTrace(stage, request_id);
+    return true;
+#endif
 }
 
+#if CRABIT_BW16_DIAG_LEGACY_UART || CRABIT_BW16_DIAG_ATTACH_TRACE
 void serviceRadioTrace(const RadioTraceEvent& trace) {
     CrabitLink::send(Topics::DiagRadio, radioTraceText(trace.stage), trace.request_id);
 }
+#endif
 
 void clearConnectionState(bool reset_write_queue = true) {
     const bool pending_pair = g_pending_pair_token.length() > 0;
@@ -844,7 +877,8 @@ void processStart(const RadioCommand& command) {
 
 void processStop(const RadioCommand& command);
 
-void attachDiagnostic(const char* stage, uint16_t request_id) {
+void attachDiagnostic(Bw16Diag::Event event, const char* stage, uint16_t request_id) {
+    Bw16Diag::record(event, request_id);
 #if CRABIT_BW16_DIAG_ATTACH_TRACE
     // Called only from the existing Arduino writer, never the UART worker.
     CrabitLink::send(Topics::DiagRadio, stage, request_id);
@@ -855,13 +889,13 @@ void attachDiagnostic(const char* stage, uint16_t request_id) {
 
 void processCompanion(const RadioCommand& command) {
     if (command.kind == COMMAND_COMPANION_ATTACH) {
-        attachDiagnostic("ATTACH_OWNER", command.request_id);
+        attachDiagnostic(Bw16Diag::Event::AttachOwner, "ATTACH_OWNER", command.request_id);
         // Attach RAM pairing only AFTER the proven ordinary BLE mode boot.
         // No SDK init, mode transition, Preferences write or radio restart.
         if (!command.request_id || command.pair_seq || command.generation != g_generation ||
                 current_mode != MODE_BLE || !g_ble_stack_ready ||
                 (g_state != RadioSvc::ADVERTISING && g_state != RadioSvc::CONNECTED)) {
-            attachDiagnostic("ATTACH_REJECTED", command.request_id);
+            attachDiagnostic(Bw16Diag::Event::AttachRejected, "ATTACH_REJECTED", command.request_id);
             publishCompanionStatus("REJECTED", command.request_id); return;
         }
         if (g_companion_active) {
@@ -872,18 +906,19 @@ void processCompanion(const RadioCommand& command) {
 #if CRABIT_BW16_DIAG_ATTACH_ADMISSION_ONLY
         // Diagnostic refusal, not ATTACHED: leave all RAM pairing/session state
         // untouched while exercising the same command queue and UART reply.
-        attachDiagnostic("ATTACH_REJECTED", command.request_id);
+        attachDiagnostic(Bw16Diag::Event::AttachRejected, "ATTACH_REJECTED", command.request_id);
         publishCompanionStatus("REJECTED", command.request_id);
         return;
 #else
         processPairDiagnosticBegin();
-        attachDiagnostic("ATTACH_RAM_BEGIN_DONE", command.request_id);
+        attachDiagnostic(Bw16Diag::Event::AttachRamBeginDone, "ATTACH_RAM_BEGIN_DONE", command.request_id);
         g_bound_pair_token = ""; // Forget loaded token in RAM, never erase Flash.
-        attachDiagnostic("ATTACH_RAM_READY", command.request_id);
+        attachDiagnostic(Bw16Diag::Event::AttachRamReady, "ATTACH_RAM_READY", command.request_id);
         g_companion_session = command.request_id;
         g_companion_active = true;
         const bool reply_queued = enqueueUartEvent(UART_COMPANION_STATUS, "ATTACHED", command.request_id);
-        attachDiagnostic(reply_queued ? "ATTACH_REPLY_QUEUED" : "ATTACH_REPLY_REJECTED", command.request_id);
+        attachDiagnostic(reply_queued ? Bw16Diag::Event::AttachReplyQueued : Bw16Diag::Event::AttachReplyRejected,
+                         reply_queued ? "ATTACH_REPLY_QUEUED" : "ATTACH_REPLY_REJECTED", command.request_id);
         return;
 #endif
     }
@@ -1040,7 +1075,9 @@ void init() {
 void initTracing() {
     // Called only after the UART worker and every other startup resource exist.
     // Failure leaves diagnostics disabled without gating radio startup.
+#if CRABIT_BW16_DIAG_LEGACY_UART || CRABIT_BW16_DIAG_ATTACH_TRACE
     if (!g_trace_queue) g_trace_queue = xQueueCreate(16, sizeof(RadioTraceEvent));
+#endif
 }
 
 Result requestStart(uint16_t request_id) {
@@ -1167,12 +1204,12 @@ Result enqueueCompanion(uint16_t session_id, const char* action, uint32_t pair_s
     if (kind == COMMAND_COMPANION_START) ++generation;
     RadioCommand command{kind, session_id, generation, pair_seq};
     if (xQueueSend(g_command_queue, &command, 0) != pdTRUE) {
-#if CRABIT_BW16_DIAG_ATTACH_TRACE
+#if CRABIT_BW16_DIAG_HISTORY || CRABIT_BW16_DIAG_ATTACH_TRACE
         if (kind == COMMAND_COMPANION_ATTACH) enqueueRadioTrace(TRACE_CMD_REJECTED, session_id);
 #endif
         publishCompanionStatus("REJECTED", session_id); return REJECTED;
     }
-#if CRABIT_BW16_DIAG_ATTACH_TRACE
+#if CRABIT_BW16_DIAG_HISTORY || CRABIT_BW16_DIAG_ATTACH_TRACE
     if (kind == COMMAND_COMPANION_ATTACH) enqueueRadioTrace(TRACE_CMD_QUEUED, session_id);
 #endif
     publishCompanionStatus("QUEUED", session_id);
@@ -1213,9 +1250,12 @@ void flushUartEvents() {
             CrabitLink::send(Topics::SysBle, event.payload, event.request_id);
         } else if (event.kind == UART_COMPANION_STATUS) {
             const bool attach_reply = strcmp(event.payload, "ATTACHED") == 0;
-            if (attach_reply) attachDiagnostic("ATTACH_REPLY_BEGIN", event.request_id);
+            if (attach_reply)
+                attachDiagnostic(Bw16Diag::Event::AttachReplyBegin, "ATTACH_REPLY_BEGIN", event.request_id);
             const bool sent = CrabitLink::send(Topics::SysComm, event.payload, event.request_id);
-            if (attach_reply) attachDiagnostic(sent ? "ATTACH_REPLY_SENT" : "ATTACH_REPLY_FAIL", event.request_id);
+            if (attach_reply)
+                attachDiagnostic(sent ? Bw16Diag::Event::AttachReplySent : Bw16Diag::Event::AttachReplyFail,
+                                 sent ? "ATTACH_REPLY_SENT" : "ATTACH_REPLY_FAIL", event.request_id);
         } else if (event.kind == UART_FORWARD) {
             char topic[CrabitWire::MAX_TOPIC + 1];
             char value[CrabitWire::MAX_VALUE + 1];
@@ -1225,6 +1265,7 @@ void flushUartEvents() {
                 CrabitLink::send(topic, value, request_id);
         }
     }
+#if CRABIT_BW16_DIAG_LEGACY_UART || CRABIT_BW16_DIAG_ATTACH_TRACE
     RadioTraceEvent trace{};
     for (unsigned i = 0; i < 4 && g_trace_queue &&
             xQueueReceive(g_trace_queue, &trace, 0) == pdTRUE; ++i) {
@@ -1235,6 +1276,7 @@ void flushUartEvents() {
     g_trace_overflow = false;
     taskEXIT_CRITICAL();
     if (overflow) CrabitLink::send(Topics::DiagRadio, "TRACE_DROPPED", 0);
+#endif
 }
 
 void service() {

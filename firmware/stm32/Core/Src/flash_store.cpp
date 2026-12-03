@@ -25,6 +25,28 @@ FlashStore::Transaction::Transaction(uint32_t timeout_ms) {
         result_ = Result::Unlock;
 }
 
+#if CRABIT_STM32_USB_DFU_CONTROL
+bool FlashStore::tryHoldForReset() {
+    return mutex_ != nullptr &&
+           xSemaphoreTake(static_cast<SemaphoreHandle_t>(mutex_), 0) == pdTRUE;
+}
+
+void FlashStore::releaseResetHold() {
+    xSemaphoreGive(static_cast<SemaphoreHandle_t>(mutex_));
+}
+#endif
+
+#if defined(CRABIT_SDK_KV_ADAPTER_PROBE)
+bool FlashStore::tryHoldForAppKvRead() {
+    return mutex_ != nullptr &&
+           xSemaphoreTake(static_cast<SemaphoreHandle_t>(mutex_), 0) == pdTRUE;
+}
+
+void FlashStore::releaseAppKvRead() {
+    xSemaphoreGive(static_cast<SemaphoreHandle_t>(mutex_));
+}
+#endif
+
 FlashStore::Transaction::~Transaction() {
     close();
 }

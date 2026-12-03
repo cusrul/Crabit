@@ -1,0 +1,14 @@
+{
+  "schema": "crabit-bw16-app-v1",
+  "id": "category.example",
+  "name": "Example App",
+  "version": "0.1.0",
+  "category": "games",
+  "entry": "app.h",
+  "class": "ExampleApp",
+  "mode": "cooperative",
+  "build_flag": "CRABIT_BW16_ENABLE_WIFI_LAB",
+  "requires": [],
+  "permissions": [],
+  "license": "GPL-3.0-only"
+}

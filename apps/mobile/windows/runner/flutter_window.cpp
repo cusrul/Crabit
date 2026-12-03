@@ -2,11 +2,77 @@
 
 #include <optional>
 #include <commctrl.h>
+#include <wincred.h>
+#include <flutter/standard_method_codec.h>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
 
 namespace {
 constexpr UINT_PTR kAccessibilityCompatibilitySubclass = 1;
+constexpr wchar_t kDeepSeekCredential[] = L"Crabit.UsbAi.DeepSeek.ApiKey.v1";
+
+void HandleDeepSeekKey(
+    const flutter::MethodCall<flutter::EncodableValue>& call,
+    std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>> result) {
+  if (call.method_name() == "read") {
+    PCREDENTIALW credential = nullptr;
+    if (!CredReadW(kDeepSeekCredential, CRED_TYPE_GENERIC, 0, &credential)) {
+      if (GetLastError() == ERROR_NOT_FOUND) {
+        result->Success();
+      } else {
+        result->Error("credential_read_failed");
+      }
+      return;
+    }
+    if (credential->CredentialBlobSize == 0 ||
+        credential->CredentialBlobSize > CRED_MAX_CREDENTIAL_BLOB_SIZE ||
+        credential->CredentialBlob == nullptr) {
+      CredFree(credential);
+      result->Error("credential_invalid");
+      return;
+    }
+    std::string value(reinterpret_cast<const char*>(credential->CredentialBlob),
+                      credential->CredentialBlobSize);
+    SecureZeroMemory(credential->CredentialBlob, credential->CredentialBlobSize);
+    CredFree(credential);
+    result->Success(flutter::EncodableValue(value));
+    SecureZeroMemory(value.data(), value.size());
+    return;
+  }
+  if (call.method_name() == "write") {
+    const auto* value = call.arguments()
+        ? std::get_if<std::string>(call.arguments()) : nullptr;
+    if (!value || value->empty() ||
+        value->size() > CRED_MAX_CREDENTIAL_BLOB_SIZE) {
+      result->Error("credential_invalid");
+      return;
+    }
+    CREDENTIALW credential = {};
+    credential.Type = CRED_TYPE_GENERIC;
+    credential.TargetName = const_cast<LPWSTR>(kDeepSeekCredential);
+    credential.CredentialBlobSize = static_cast<DWORD>(value->size());
+    credential.CredentialBlob = reinterpret_cast<LPBYTE>(
+        const_cast<char*>(value->data()));
+    credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    if (!CredWriteW(&credential, 0)) {
+      result->Error("credential_write_failed");
+      return;
+    }
+    result->Success();
+    return;
+  }
+  if (call.method_name() == "delete") {
+    if (!CredDeleteW(kDeepSeekCredential, CRED_TYPE_GENERIC, 0) &&
+        GetLastError() != ERROR_NOT_FOUND) {
+      result->Error("credential_delete_failed");
+      return;
+    }
+    result->Success();
+    return;
+  }
+  result->NotImplemented();
+}
 
 LRESULT CALLBACK AccessibilityCompatibilityProc(HWND window, UINT message,
                                                WPARAM wparam, LPARAM lparam,
@@ -51,6 +117,11 @@ bool FlutterWindow::OnCreate() {
     if (!accessibility_compatibility_) return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  deepseek_key_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "crabit/deepseek_key",
+          &flutter::StandardMethodCodec::GetInstance());
+  deepseek_key_channel_->SetMethodCallHandler(HandleDeepSeekKey);
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -73,6 +144,7 @@ void FlutterWindow::OnDestroy() {
                            kAccessibilityCompatibilitySubclass);
       accessibility_compatibility_ = false;
     }
+    deepseek_key_channel_ = nullptr;
     flutter_controller_ = nullptr;
   }
 

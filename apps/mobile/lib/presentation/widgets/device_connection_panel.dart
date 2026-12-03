@@ -21,11 +21,11 @@ class DeviceConnectionPanel extends StatelessWidget {
         : switch (controller.phase) {
             DevicePhase.disconnected => (
                 '尚未连接',
-                '在手表正常界面单独长按左上键 1 秒，或从系统设置中开启蓝牙。'
+                '在手表 BLE LINK 中开启通信，或在表盘同时按住左侧上下键 1 秒。'
               ),
             DevicePhase.scanning => (
                 '正在寻找手表',
-                '请确认手表蓝牙已开启，状态为 ADVERTISING。'
+                '请确认 STM32 上的 BLE LINK 显示 BLE READY。'
               ),
             DevicePhase.connecting => ('正在建立连接', '正在准备蓝牙通道。'),
             DevicePhase.authenticating => (

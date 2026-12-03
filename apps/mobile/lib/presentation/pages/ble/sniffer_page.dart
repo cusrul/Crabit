@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter/foundation.dart'; // 提供 compute
+import 'package:flutter/foundation.dart'; // 🌟 引入 compute (多线程隔离区)
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:crabit_watch_app/core/managers/ble_manager.dart';
@@ -17,7 +17,7 @@ class SnifferPage extends StatefulWidget {
   State<SnifferPage> createState() => _SnifferPageState();
 }
 
-// 将重度密码学运算放到后台 isolate，避免阻塞 UI 线程。
+// 🌟 核心优化：将重度密码学运算移出主 UI 线程，防止 APP 卡死！
 // 注意：Isolate 函数必须放在类外面的顶级作用域，或者标记为 static
 Uint8List _isolateComputePmk(Map<String, String> args) {
   final password = args['password']!;
@@ -71,7 +71,7 @@ class _SnifferPageState extends State<SnifferPage> {
     _probeSub = BleManager().probeStream.listen((event) {
       if (!mounted) return;
       setState(() {
-        // 按收到顺序存储，保证时间轴正确
+        // 🌟 修复：顺序存储，保证时间轴正确
         _probeLogs.add(event);
         if (_probeLogs.length > 200) _probeLogs.removeAt(0); // 满了就删掉最老的
       });
@@ -81,7 +81,7 @@ class _SnifferPageState extends State<SnifferPage> {
       if (!mounted) return;
       HapticFeedback.heavyImpact();
       setState(() {
-        // 保证 M1 先于 M2 存储，维持握手顺序
+        // 🌟 修复：顺序存储，保证 M1 永远在 M2 前面
         _eapolLogs.add(event);
       });
       _showPwnedAlert(event.apMac);
@@ -123,7 +123,7 @@ class _SnifferPageState extends State<SnifferPage> {
     );
   }
 
-  // 导出 RAW_EAPOL_DATA 格式文本，便于外部工具处理。
+  // 🌟 终极杀器：直接导出 Python 脚本最喜欢的 RAW_EAPOL_DATA 格式文本
   Future<void> _exportRawLogFile([List<EapolEvent>? targetLogs]) async {
     final logsToExport = targetLogs ?? _eapolLogs;
     if (logsToExport.isEmpty) {
@@ -144,7 +144,7 @@ class _SnifferPageState extends State<SnifferPage> {
           cleanHex = cleanHex.substring(0, cleanHex.length - 1);
         }
 
-        // 为伪造认证四步握手准备所需字段
+        // 🌟 为 Python 伪造信标准备充足的情报
         sb.writeln("TARGET_SSID:${log.ssid}");
         sb.writeln("TARGET_BSSID:${log.apMac}");
         sb.writeln("RAW_EAPOL_DATA:$cleanHex");
@@ -229,7 +229,7 @@ class _SnifferPageState extends State<SnifferPage> {
 
   void _localQuickCrack(EapolEvent event) {
     String ssid =
-        event.ssid == "UNKNOWN" ? "" : event.ssid; // 使用底层上报的 SSID
+        event.ssid == "UNKNOWN" ? "" : event.ssid; // 🌟 自动提取底层传来的 SSID
     bool isCracking = false;
     String currentAttempt = "";
     int progressIndex = 0;
@@ -326,7 +326,7 @@ class _SnifferPageState extends State<SnifferPage> {
                           currentAttempt = weakPasswords[i];
                         });
                         await Future.delayed(const Duration(milliseconds: 50));
-                        // 在独立 Isolate 中运行，避免阻塞 UI。
+                        // 🌟 放到独立后台 Isolate 运行，UI 不再卡顿，动画丝滑！
                         await compute(_isolateComputePmk,
                             {'password': currentAttempt, 'ssid': ssid});
                       }
@@ -401,7 +401,7 @@ class _SnifferPageState extends State<SnifferPage> {
       padding: const EdgeInsets.all(8),
       itemCount: _probeLogs.length,
       itemBuilder: (context, index) {
-        // 渲染时倒序读取，使最新记录显示在顶部
+        // 🌟 修复：渲染时倒序读取，让最新的依然显示在屏幕最上面
         final log = _probeLogs[_probeLogs.length - 1 - index];
         final timeStr = log.timestamp.toIso8601String().substring(11, 19);
         final bool isBroadcast = log.ssid == "<BROADCAST>";
@@ -469,7 +469,7 @@ class _SnifferPageState extends State<SnifferPage> {
               style: TextStyle(color: AppPalette.muted)));
     }
 
-    // 按 BSSID (apMac) 将包分组
+    // 🌟 数据分组：按 BSSID (apMac) 将包分类
     final Map<String, List<EapolEvent>> grouped = {};
     for (var event in _eapolLogs) {
       grouped.putIfAbsent(event.apMac, () => []).add(event);

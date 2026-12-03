@@ -65,6 +65,12 @@ class _Repository implements UsbScriptRepository {
   Future<void> save(UsbScript script) async {}
   @override
   Future<void> delete(String id) async {}
+
+  @override
+  Future<UsbScriptRemoteResult> applyRemote(UsbScriptRemoteEdit edit) async {
+    throw UnimplementedError(
+        'remote edits are covered by HiveUsbScriptRepository tests');
+  }
 }
 
 class _Gateway implements UsbDeviceGateway {

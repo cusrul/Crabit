@@ -9,18 +9,43 @@
 #include "app_coproc.h"
 #include "hw_input.h"
 #include "hw_sensors.h"
+#include "sensor_snapshot.h"
 #include "ameba_session.h"
 #include "companion_ble.h"
 #include "companion_trace.h"
 #include "network_weather.h"
+#if CRABIT_DIAG_UI_START
+#include "components/bw16_power_state.h"
+#endif
+#if CRABIT_SDK_CDC_INPUT
+#include "usb_diag.h"
+#endif
 
 class CyberLinkApp : public Application {
 public:
     enum class Mode : uint8_t { Ui, Ble, BleBackground, Wifi };
     explicit CyberLinkApp(Mode selected = Mode::Ui) : mode(selected) {}
+#if CRABIT_DIAG_UI_START
+    explicit CyberLinkApp(uint32_t token) : mode(Mode::Ui), diag_started(true), diag_token(token) {}
+#endif
+#if CRABIT_SDK_CDC_INPUT
+    enum class Diagnostic { Interactive };
+    CyberLinkApp(uint32_t token, Diagnostic)
+        : mode(Mode::Ui), diag_started(true), diag_token(token), diag_interactive(true) {}
+#endif
 
 private:
     const Mode mode;
+#if CRABIT_DIAG_UI_START
+    const bool diag_started = false;
+    const uint32_t diag_token = 0;
+    uint32_t diag_ready_at = 0;
+    static constexpr uint32_t DiagUiHoldMs = 1000;
+#endif
+#if CRABIT_SDK_CDC_INPUT
+    const bool diag_interactive = false;
+    static constexpr uint32_t DiagInteractiveHoldMs = 20000;
+#endif
     char last_ble_status[16] = {};
     char last_network_status[24] = {};
     const char* background_result = "OFF";
@@ -68,6 +93,25 @@ private:
             (unmounting ? 8u : 0u);
         Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiStage, 0,
             static_cast<uint32_t>(state), flags);
+    }
+
+    // Called only on the existing Ready transition, after the active request's
+    // acknowledgement has been accepted by Bw16Ui.
+    void enterConfirmedUi(uint32_t now) {
+        Crabit::setAmebaPhase(Crabit::AmebaPhase::Running);
+        state = State::Running;
+#if CRABIT_DIAG_UI_START
+        if (diag_started) diag_ready_at = now;
+#endif
+#if CRABIT_SDK_CDC_INPUT
+        if (diag_interactive) CrabitUsb_DiagBw16Ready(diag_token);
+#endif
+#if CRABIT_DIAG_HISTORY || CRABIT_DIAG_LIVE
+        Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiClaimConfirmed,
+            Crabit::Bw16Ui::requestId(), uint32_t(now - mode_sent_at));
+#else
+        (void)now;
+#endif
     }
 
     void showStatus(const char* text) {
@@ -196,20 +240,18 @@ private:
         }
         checkEscape(now);
 
-        NanoUI::Sensor* pat = NanoUI::SensorManager::getInstance().getSensor("PAT9125");
+        StmSensorSnapshot snapshot{};
+        if (!STM32_ReadSensorSnapshot(&snapshot)) return;
         int lift = 1;
-        if (pat) {
-            auto* pdata = static_cast<const NanoUI::SensorDataOptical*>(pat->getData());
-            if (pdata->is_valid) {
-                lift = pdata->lifted ? 1 : 0;
-                // SensorHub updates more slowly than this FRAME App. Consume
-                // each delta once, including a valid first sample at tick zero.
-                if (!optical_sample_seen || pdata->timestamp != last_optical_sample) {
-                    accum_dx += pdata->dx;
-                    accum_dy += pdata->dy;
-                    last_optical_sample = pdata->timestamp;
-                    optical_sample_seen = true;
-                }
+        if (snapshot.optical.is_valid) {
+            lift = snapshot.optical.lifted ? 1 : 0;
+            // SensorHub updates more slowly than this FRAME App. Consume
+            // each delta once, including a valid first sample at tick zero.
+            if (!optical_sample_seen || snapshot.optical.timestamp != last_optical_sample) {
+                accum_dx += snapshot.optical.dx;
+                accum_dy += snapshot.optical.dy;
+                last_optical_sample = snapshot.optical.timestamp;
+                optical_sample_seen = true;
             }
         }
 
@@ -217,23 +259,26 @@ private:
         if (uint32_t(now - last_sensor_sync) >= 20) {
             last_sensor_sync = now;
             uint8_t tx_mask = accum_btn_mask;
+#if CRABIT_SDK_CDC_INPUT
+            // Logical presses only, in the confirmed UI state and on the
+            // existing input frame. Do not emulate GPIO holds or the escape.
+            if (diag_interactive) {
+                switch (CrabitUsb_DiagTakeBw16Key(diag_token)) {
+                case CRABIT_BW16_KEY_UP:   tx_mask |= (1 << 0); break;
+                case CRABIT_BW16_KEY_DOWN: tx_mask |= (1 << 1); break;
+                case CRABIT_BW16_KEY_OK:   tx_mask |= (1 << 4); break;
+                case CRABIT_BW16_KEY_BACK: tx_mask |= (1 << 5); break;
+                default: break;
+                }
+            }
+#endif
             if (crabit_pat_hold) tx_mask |= (1 << 6);
             if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_7) == GPIO_PIN_RESET) tx_mask |= (1 << 0);
             if (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_6) == GPIO_PIN_RESET) tx_mask |= (1 << 1);
             // PH3 remains exclusively decoded by input->poll().
-            float ax = 0, ay = 0, az = 0;
-            NanoUI::Sensor* imu = NanoUI::SensorManager::getInstance().getSensor("QMI8658");
-            if (imu) {
-                auto* idata = static_cast<const NanoUI::SensorDataIMU*>(imu->getData());
-                ax = idata->ax; ay = idata->ay; az = idata->az;
-            }
-            int bat = 0;
-            NanoUI::Sensor* batt = NanoUI::SensorManager::getInstance().getSensor("BATTERY");
-            if (batt) {
-                auto* bdata = static_cast<const NanoUI::SensorDataBattery*>(batt->getData());
-                bat = (int)bdata->percent;
-                if (bat > 100) bat = 100; else if (bat < 0) bat = 0;
-            }
+            float ax = snapshot.imu.ax, ay = snapshot.imu.ay, az = snapshot.imu.az;
+            int bat = (int)snapshot.battery.percent;
+            if (bat > 100) bat = 100; else if (bat < 0) bat = 0;
             const float brightness = sys_cfg.brightness >= 0.0f && sys_cfg.brightness <= 1.0f
                 ? sys_cfg.brightness : 0.5f;
             char val_buf[80];
@@ -301,6 +346,20 @@ public:
                     static_cast<uint32_t>(state), g_coproc_active ? 1u : 0u);
             }
         }
+#if CRABIT_SDK_CDC_INPUT
+        if (diag_interactive && !CrabitUsb_DiagBw16SessionValid(diag_token)) {
+            if (state == State::Boot) {
+                state = State::Done;
+                requestExit();
+                return;
+            }
+            if ((state >= State::AwaitReady && state <= State::Running) ||
+                state == State::UiReadyWait) {
+                Crabit::setAmebaPhase(Crabit::AmebaPhase::Transition);
+                state = State::PowerOff;
+            }
+        }
+#endif
         switch (state) {
         case State::PauseBleWait:
             // Use the existing asynchronous stop, including its power-off wait.
@@ -360,6 +419,13 @@ public:
             break;
         case State::UartFailed:
             // No retry, OLED handover or mode command after an RX setup error.
+#if CRABIT_DIAG_UI_START
+            if (diag_started) {
+                ui_fail_label = "UART RX FAILED";
+                state = State::PowerOff;
+                break;
+            }
+#endif
             // Retain the normal physical escape and its existing restore path.
             checkEscape(now);
             break;
@@ -397,8 +463,12 @@ public:
                 const uint16_t request_id = ui ? Crabit::Bw16Ui::begin() : 0;
                 const bool queued = CrabitLink::send(Topics::SysMode, ui ? "UI" : "BLE",
                                                      request_id);
-                Crabit::CompanionTrace::record(Crabit::CompanionTrace::ModeQueued, 0,
-                    ui ? 0u : 1u, queued ? 1u : 0u);
+                 Crabit::CompanionTrace::record(Crabit::CompanionTrace::ModeQueued, request_id,
+                     ui ? 0u : 1u, queued ? 1u : 0u);
+#if CRABIT_DIAG_UI_START
+                 if (diag_started) Crabit::CompanionTrace::record(
+                     Crabit::CompanionTrace::UiDiagRequest, request_id, diag_token, queued ? 1u : 0u);
+#endif
                 if (ui && !queued) {
                     // The bus is already released, so do not paint here. Use the
                     // existing force-off and claim path to recover the panel.
@@ -419,8 +489,7 @@ public:
                 Crabit::setAmebaPhase(Crabit::AmebaPhase::AwaitUi);
                 const Crabit::Bw16Ui::Status peer = Crabit::Bw16Ui::status();
                 if (peer == Crabit::Bw16Ui::Status::Ready) {
-                    Crabit::setAmebaPhase(Crabit::AmebaPhase::Running);
-                    state = State::Running;
+                    enterConfirmedUi(now);
                     break;
                 }
                 if (peer == Crabit::Bw16Ui::Status::Failed) {
@@ -447,8 +516,7 @@ public:
                 if (state == State::PowerOff) break;
                 const Crabit::Bw16Ui::Status peer = Crabit::Bw16Ui::status();
                 if (peer == Crabit::Bw16Ui::Status::Ready) {
-                    Crabit::setAmebaPhase(Crabit::AmebaPhase::Running);
-                    state = State::Running;
+                    enterConfirmedUi(now);
                     break;
                 }
                 if (peer == Crabit::Bw16Ui::Status::Failed) {
@@ -468,6 +536,32 @@ public:
             }
             break;
         case State::Running:
+            if (mode == Mode::Ui && Crabit::Bw16Ui::takeReturnRequest()) {
+                state = State::PowerOff;
+                Crabit::setAmebaPhase(Crabit::AmebaPhase::Transition);
+                break;
+            }
+#if CRABIT_SDK_CDC_INPUT
+            if (diag_interactive && uint32_t(now - diag_ready_at) >= DiagInteractiveHoldMs) {
+                CrabitUsb_DiagEndBw16Session(diag_token);
+                state = State::PowerOff;
+                Crabit::setAmebaPhase(Crabit::AmebaPhase::Transition);
+                break;
+            }
+#endif
+#if CRABIT_DIAG_UI_START
+            // The test owns only its own session. Use the existing escape
+            // transition even when the host has disconnected.
+            if (diag_started &&
+#if CRABIT_SDK_CDC_INPUT
+                !diag_interactive &&
+#endif
+                uint32_t(now - diag_ready_at) >= DiagUiHoldMs) {
+                state = State::PowerOff;
+                Crabit::setAmebaPhase(Crabit::AmebaPhase::Transition);
+                break;
+            }
+#endif
             if (mode == Mode::Wifi) {
                 UIEvent event;
                 while ((event = input->poll()).type != EVT_NONE) {
@@ -570,6 +664,12 @@ public:
     // In RUN, no render callback or ordinary WindowManager draw owns this OLED.
     void onUnmount() override {
         if (mode == Mode::Wifi) Crabit::NetworkWeather::cancel();
+#if CRABIT_SDK_CDC_INPUT
+        if (diag_interactive) CrabitUsb_DiagEndBw16Session(diag_token);
+#endif
+#if CRABIT_DIAG_UI_START
+        const uint16_t request_id = Crabit::Bw16Ui::requestId();
+#endif
         Crabit::Bw16Ui::cancel();
         canvas = nullptr;
         input = nullptr;
@@ -578,6 +678,14 @@ public:
         Crabit::setAmebaPhase(state == State::Done ? Crabit::AmebaPhase::Inactive
                                                 : Crabit::AmebaPhase::Transition);
         traceUiStage(true);
+#if CRABIT_DIAG_UI_START
+        if (diag_started) {
+            const bool closed = state == State::Done && !g_coproc_active &&
+                Crabit::Bw16Power::availability() == Crabit::Bw16Power::Availability::Off;
+            Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiDiagClosed,
+                request_id, diag_token, closed ? 1u : 0u);
+        }
+#endif
         if (state == State::Done && resume_ble_on_exit)
             Crabit::CompanionBle::resumeAfterUi();
     }

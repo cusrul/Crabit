@@ -61,34 +61,30 @@ uint8_t Usb::state() {
 }
 
 void Usb::log(const char* format, ...) {
-    static char buffer[256];
+    static char buffer[192];
     if (format == nullptr || __get_IPSR() != 0)
         return;
     // The flash bridge owns the CDC IN endpoint for a raw binary stream.
     if (UartOwner_Active() == UART_OWNER_FLASH)
         return;
-    bool locked = false;
-    if (log_mutex != nullptr) {
-        locked = xSemaphoreTake(log_mutex, pdMS_TO_TICKS(100)) == pdTRUE;
-        if (!locked)
-            return;
-    }
+    // Never wait for the host: a diagnostic must not delay UI or UART work.
+    if (log_mutex == nullptr || xSemaphoreTake(log_mutex, 0) != pdTRUE)
+        return;
     va_list args;
     va_start(args, format);
     int length = vsnprintf(buffer, sizeof(buffer), format, args);
     va_end(args);
     if (length >= static_cast<int>(sizeof(buffer)))
         length = static_cast<int>(sizeof(buffer)) - 1;
-    if (length > 0) {
-        uint8_t retries = 5;
-        while (CDC_Transmit_FS(reinterpret_cast<uint8_t*>(buffer), static_cast<uint16_t>(length)) ==
-                   USBD_BUSY &&
-               retries--) {
-            vTaskDelay(1);
-        }
+    // One encoding only: the capture tool and terminal both read plain ASCII.
+    for (int i = 0; i < length; ++i) {
+        const unsigned char byte = static_cast<unsigned char>(buffer[i]);
+        if (byte > 126 || (byte < 32 && byte != '\r' && byte != '\n' && byte != '\t'))
+            buffer[i] = '?';
     }
-    if (locked)
-        xSemaphoreGive(log_mutex);
+    if (length > 0)
+        (void)CDC_Transmit_FS(reinterpret_cast<uint8_t*>(buffer), static_cast<uint16_t>(length));
+    xSemaphoreGive(log_mutex);
 }
 
 void Usb::diagTick() {

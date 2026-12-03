@@ -8,6 +8,7 @@
 **/node_modules/
 **/.gradle/
 **/__pycache__/
+/apps/crabit-flutter-config.*/
 
 # Local IDE and machine files
 **/.idea/
@@ -20,6 +21,3 @@ firmware/rtl8720dn/NanoUI/ble_auth.local.h
 /project.env
 /rendered.json
 /deployment-evidence.json
-
-# Original documentation media; web derivatives are managed separately.
-/docs/media/raw/

@@ -5,20 +5,30 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 
 import 'nanoui_runtime.dart';
-import 'preview_live_data.dart';
+
+/// A frame source and raw-key sink owned outside a preview session.
+///
+/// The 3D viewer still reads the same token-scoped `/frame` route. A feed
+/// returns a copy of the latest accepted 128x64 MSB-first frame and receives
+/// raw model key edges (key 0 up, 1 down, 2 confirm; pressed 1 down, 0 up,
+/// -1 cancel).
+abstract interface class WatchPreviewFeed {
+  bool get interactive;
+  int get generation;
+  Uint8List? copyFrame();
+  void button(int key, int pressed);
+}
 
 /// Owns one headless NanoUI instance and its route-local, loopback asset server.
 /// No firmware, BLE, filesystem serving or externally accessible socket.
 class WatchPreviewSession {
-  WatchPreviewSession._(this._runtime, this._server, this._assets, this._token,
-      this._now, this._weatherSource) {
-    if (_runtime is LiveNanoUiRuntime && _weatherSource != null) {
-      _liveData = PreviewLiveData(
-        source: _weatherSource,
-        now: _now,
-        apply: _applyWeather,
-      );
-    }
+  WatchPreviewSession._(
+    this._runtime,
+    this._feed,
+    this._server,
+    this._assets,
+    this._token,
+  ) {
     _subscription = _server.listen(_serve);
     resume();
   }
@@ -27,27 +37,27 @@ class WatchPreviewSession {
     NanoUiRuntime Function()? createRuntime,
     AssetBundle? assets,
     bool simulate = true,
-    PreviewWeatherSource? weatherSource,
-    DateTime Function()? now,
+    WatchPreviewFeed? feed,
   }) async {
-    final runtime =
-        simulate ? (createRuntime ?? NativeNanoUiRuntime.open)() : null;
+    // An external feed already owns rendering and input; never open a native
+    // Launcher beside it.
+    final runtime = feed == null && simulate
+        ? (createRuntime ?? NativeNanoUiRuntime.open)()
+        : null;
     try {
       final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
       final random = Random.secure();
       final token = List.generate(
-              16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'))
-          .join();
+        16,
+        (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
       return WatchPreviewSession._(
-          runtime,
-          server,
-          assets ?? rootBundle,
-          token,
-          now ?? DateTime.now,
-          weatherSource ??
-              (runtime is LiveNanoUiRuntime
-                  ? HostPreviewWeatherSource()
-                  : null));
+        runtime,
+        feed,
+        server,
+        assets ?? rootBundle,
+        token,
+      );
     } catch (_) {
       runtime?.dispose();
       rethrow;
@@ -55,18 +65,13 @@ class WatchPreviewSession {
   }
 
   final NanoUiRuntime? _runtime;
+  final WatchPreviewFeed? _feed;
   final HttpServer _server;
   final AssetBundle _assets;
   final String _token;
-  final DateTime Function() _now;
-  final PreviewWeatherSource? _weatherSource;
-  PreviewLiveData? _liveData;
-  (int, int, int, int, int, int)? _lastWeather;
-  bool _weatherInitialized = false;
   final Stopwatch _clock = Stopwatch()..start();
   late final StreamSubscription<HttpRequest> _subscription;
   Timer? _timer;
-  Timer? _clockTimer;
   bool _closed = false;
   bool _paused = true;
   final Set<int> _held = {};
@@ -81,11 +86,11 @@ class WatchPreviewSession {
       target.port == uri.port &&
       target.path == uri.path;
 
-  String? get weatherSourceLabel => _weatherSource?.label;
+  bool get _interactive => _feed?.interactive ?? (_runtime != null);
 
   void button(int key, int pressed) {
     if (_closed ||
-        _runtime == null ||
+        !_interactive ||
         _paused ||
         key < 0 ||
         key > 2 ||
@@ -97,68 +102,36 @@ class WatchPreviewSession {
     } else if (!_held.remove(key)) {
       return;
     }
-    _runtime.button(key, pressed, _clock.elapsedMilliseconds);
+    if (_feed case final feed?) {
+      feed.button(key, pressed);
+    } else {
+      _runtime!.button(key, pressed, _clock.elapsedMilliseconds);
+    }
   }
 
   void pause() {
     if (_closed || _paused) return;
     for (final key in _held.toList()) {
-      _runtime?.button(key, -1, _clock.elapsedMilliseconds);
+      if (_feed case final feed?) {
+        feed.button(key, -1);
+      } else {
+        _runtime?.button(key, -1, _clock.elapsedMilliseconds);
+      }
     }
     _held.clear();
     _paused = true;
     _timer?.cancel();
     _timer = null;
-    _clockTimer?.cancel();
-    _clockTimer = null;
-    _liveData?.setActive(false);
   }
 
   void resume() {
     if (_closed || !_paused) return;
     _paused = false;
     if (_runtime != null) {
-      _updateClock();
-      _clockTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-        _updateClock();
-      });
-      _liveData?.setActive(true);
       _timer = Timer.periodic(const Duration(milliseconds: 16), (_) {
-        _liveData?.refreshIfDue();
         _runtime.step(_clock.elapsedMilliseconds);
       });
     }
-  }
-
-  void _updateClock() {
-    final runtime = _runtime;
-    if (runtime is NanoUiRuntime &&
-        runtime is LiveNanoUiRuntime &&
-        !_paused &&
-        !_closed) {
-      (runtime as LiveNanoUiRuntime).setLocalClock(_now());
-    }
-  }
-
-  void _applyWeather(PreviewWeather? value) {
-    final runtime = _runtime;
-    if (runtime is! NanoUiRuntime || runtime is! LiveNanoUiRuntime) return;
-    final day = value?.day;
-    final fetchedAt = value?.fetchedAt;
-    final key = day == null || fetchedAt == null
-        ? null
-        : (
-            day.date.year * 10000 + day.date.month * 100 + day.date.day,
-            day.code,
-            day.lowTenths,
-            day.highTenths,
-            day.rainProbability,
-            fetchedAt.toUtc().millisecondsSinceEpoch ~/ 1000,
-          );
-    if (_weatherInitialized && key == _lastWeather) return;
-    if (!(runtime as LiveNanoUiRuntime).setWeather(day, fetchedAt)) return;
-    _weatherInitialized = true;
-    _lastWeather = key;
   }
 
   static const _routes = <String, String>{
@@ -191,16 +164,23 @@ class WatchPreviewSession {
         final path = request.uri.path.substring(_token.length + 2);
         if (path == 'mode') {
           response.headers.contentType = ContentType.json;
-          response.write('{"interactive":${_runtime != null}}');
-        } else if (path == 'frame' && _runtime == null) {
+          response.write('{"interactive":$_interactive}');
+        } else if (path == 'frame' && _feed == null && _runtime == null) {
           response.statusCode = HttpStatus.noContent;
         } else if (path == 'frame') {
-          final generation = _runtime!.generation;
+          final feed = _feed;
+          final generation =
+              feed != null ? feed.generation : _runtime!.generation;
           response.headers.set('X-Frame-Sequence', '$generation');
-          if (request.uri.queryParameters['after'] == '$generation') {
+          final unchanged =
+              request.uri.queryParameters['after'] == '$generation';
+          final frame = unchanged
+              ? null
+              : (feed != null ? feed.copyFrame() : _runtime!.copyFrame());
+          if (frame == null) {
+            // A reset feed has a new generation but no accepted frame yet.
             response.statusCode = HttpStatus.noContent;
           } else {
-            final frame = _runtime.copyFrame();
             response.headers.contentType = ContentType.binary;
             response.contentLength = frame.length;
             response.add(frame);
@@ -239,8 +219,6 @@ class WatchPreviewSession {
     _closed = true;
     _clock.stop();
     _runtime?.dispose();
-    _liveData?.close();
-    if (_liveData == null) _weatherSource?.close();
     await _server.close(force: true);
     await _subscription.cancel();
   }

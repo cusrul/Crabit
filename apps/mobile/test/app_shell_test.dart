@@ -5,7 +5,7 @@ import 'package:crabit_watch_app/core/theme/app_theme.dart';
 import 'package:crabit_watch_app/main.dart';
 import 'package:crabit_watch_app/presentation/widgets/app_shell.dart';
 
-const _labels = ['设备', 'USB 工具', '无线记录', '设置', '调试', '时间与天气'];
+const _labels = ['设备', '工坊', '工具', '设置'];
 
 void main() {
   testWidgets('MyApp defaults to a readable light theme', (tester) async {
@@ -41,13 +41,13 @@ void main() {
     expect(find.byKey(const ValueKey('mobile-navigation')), findsNothing);
     expect(find.text('page 1 counter: 1'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'page 1 draft'), findsOneWidget);
-    await _selectDesktop(tester, 4);
-    await _editPage(tester, 4);
+    await _selectDesktop(tester, 3);
+    await _editPage(tester, 3);
 
     await _setSize(tester, const Size(360, 480));
     await tester.pump();
     expect(find.byKey(const ValueKey('mobile-navigation')), findsOneWidget);
-    expect(find.text('page 4 counter: 1'), findsOneWidget);
+    expect(find.text('page 3 counter: 1'), findsOneWidget);
     await _selectMobile(tester, 0);
     expect(find.text('page 0 counter: 1'), findsOneWidget);
     expect(find.widgetWithText(TextField, 'page 0 draft'), findsOneWidget);
@@ -58,7 +58,7 @@ void main() {
     expect(find.text('page 0 counter: 1'), findsOneWidget);
   });
 
-  testWidgets('all six destinations navigate and returning preserves state',
+  testWidgets('all four destinations navigate and returning preserves state',
       (tester) async {
     await _setSize(tester, const Size(360, 760));
     await tester.pumpWidget(_shell());
@@ -101,6 +101,17 @@ void main() {
     expect(find.text('page 3'), findsOneWidget);
   });
 
+  testWidgets('phone destinations keep single-line labels', (tester) async {
+    await _setSize(tester, const Size(360, 760));
+    await tester.pumpWidget(_shell());
+    for (final label in _labels) {
+      // A wrapped label would be two 12sp lines tall and overflow the bar.
+      expect(tester.getSize(find.text(label).last).height, lessThan(24),
+          reason: '$label must stay on one line');
+    }
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('text scaling remains usable at mobile and desktop sizes',
       (tester) async {
     tester.platformDispatcher.textScaleFactorTestValue = 1.5;
@@ -137,8 +148,6 @@ Widget _shell() => MaterialApp(
         _StatefulPage(index: 1),
         _StatefulPage(index: 2),
         _StatefulPage(index: 3),
-        _StatefulPage(index: 4),
-        _StatefulPage(index: 5),
       ]),
     );
 

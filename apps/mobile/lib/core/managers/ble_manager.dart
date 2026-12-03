@@ -38,7 +38,7 @@ class EapolEvent {
       : apMac = json['s']?.toString() ?? "UNKNOWN",
         clientMac = json['d']?.toString() ?? "UNKNOWN",
         hexPayload = json['p']?.toString() ?? "",
-        ssid = json['n']?.toString() ?? "UNKNOWN", // 从上行数据中取网络名称
+        ssid = json['n']?.toString() ?? "UNKNOWN", // 🌟 新增：接收网络名称 (Name/SSID)
         timestamp = DateTime.now();
 }
 
@@ -50,6 +50,25 @@ class DiagnosticEvent {
 
   DiagnosticEvent({required this.topic, required this.value, this.requestId})
       : timestamp = DateTime.now();
+}
+
+/// An uncorrelated message the watch pushed on its own (no request id).
+/// Settings and preferences use these to follow on-watch changes.
+class WatchEvent {
+  const WatchEvent(this.topic, this.value);
+  final String topic;
+  final String value;
+}
+
+/// Returns the followable watch event for a decoded frame, or null for a
+/// correlated reply (request id != 0) and every other topic.
+WatchEvent? watchEventFromJson(Map<String, dynamic> json) {
+  final topic = json['t']?.toString();
+  if (topic == null) return null;
+  if (topic != 'sys/settings' && topic != 'sys/prefs') return null;
+  final id = json['i'];
+  if (id != null && id.toString() != '0') return null;
+  return WatchEvent(topic, json['v']?.toString() ?? '');
 }
 
 enum PairTransferStage {
@@ -112,7 +131,7 @@ class BleManager {
     const PairTransferStatus(stage: PairTransferStage.idle),
   );
 
-  // 向 UI 层广播 C2 WiFi 探针侦听数据的流
+  // 📡 专门用于向 UI 层广播 C2 WiFi 探针侦听数据的流
   final StreamController<ProbeEvent> _probeStreamController =
       StreamController<ProbeEvent>.broadcast();
   Stream<ProbeEvent> get probeStream => _probeStreamController.stream;
@@ -125,6 +144,12 @@ class BleManager {
       StreamController<DiagnosticEvent>.broadcast();
   Stream<DiagnosticEvent> get diagnosticStream =>
       _diagnosticStreamController.stream;
+
+  /// Watch-originated settings/preferences snapshots. The transport drops
+  /// uncorrelated frames, so this stream is the only consumer for them.
+  final StreamController<WatchEvent> _watchEventController =
+      StreamController<WatchEvent>.broadcast();
+  Stream<WatchEvent> get watchEvents => _watchEventController.stream;
 
   BluetoothDevice? _watchDevice;
   BluetoothCharacteristic? _rxCharacteristic;
@@ -179,6 +204,7 @@ class BleManager {
               pairTransferStatus.value.stage == PairTransferStage.verified
           : pairTransferStatus.value.stage == PairTransferStage.verified);
   bool get isProductReady => isReady && !diagnosticMode;
+  int get connectionEpoch => _connectionEpoch;
   String? get connectedDeviceId => _watchDevice?.remoteId.str;
   bool get diagnosticMode => _diagnosticMode && !_productSession;
   bool get canReadBackground => isReady && !_transport.hasPendingWork;
@@ -474,10 +500,10 @@ class BleManager {
       }
       isConnected.value = true;
 
-      // 向平台请求更大的 BLE MTU，减少 20 字节写入分片
+      // 🌟🌟🌟 核心修复：向安卓系统请求扩大物理传输水管，突破 20 字节限制！
       if (Platform.isAndroid) {
         try {
-          await device.requestMtu(512); // 请求 MTU 为 512，实际结果由平台与对端协商。
+          await device.requestMtu(512); // 申请 512 字节的高速公路
           _log("⚙️ SYS", "MTU 提速至 512 字节！");
         } catch (e) {
           _log("⚠️ SYS", "MTU 提速失败，使用默认速率");
@@ -658,16 +684,25 @@ class BleManager {
       return;
     }
 
-    // 处理来自手表 C2_UPLINK 的 WiFi 探针侦听数据
+    // The watch is authoritative for settings/preferences. A saved on-watch
+    // change arrives without a request id; forward it to the settings pages
+    // instead of falling through to the unknown-topic drop.
+    final watchEvent = watchEventFromJson(json);
+    if (watchEvent != null) {
+      _watchEventController.add(watchEvent);
+      return;
+    }
+
+    // 📡 处理来自手表 C2_UPLINK 的 WiFi 探针侦听数据
     if (topic == "wf/prb") {
-      StorageManager().saveProbe(json); // 持久化到 Hive
+      StorageManager().saveProbe(json); // 🌟 持久化到 Hive
       _probeStreamController.add(ProbeEvent.fromJson(json));
       return;
     }
 
-    // 处理 WPA2 握手包截获数据
+    // 💥 处理 WPA2 握手包截获数据
     if (topic == "wf/eapol") {
-      StorageManager().saveEapol(json); // 持久化到 Hive
+      StorageManager().saveEapol(json); // 🌟 持久化到 Hive
       _eapolStreamController.add(EapolEvent.fromJson(json));
       return;
     }
@@ -969,7 +1004,11 @@ class BleManager {
     if (!isReady) {
       throw const TransportException(TransportErrorCode.notAuthenticated);
     }
+    final epoch = _connectionEpoch;
     final reply = await _transport.request(topic, value, timeout: timeout);
+    if (epoch != _connectionEpoch || !isProductReady) {
+      throw const TransportException(TransportErrorCode.disconnected);
+    }
     return DiagnosticEvent(
         topic: reply.topic, value: reply.value, requestId: reply.requestId);
   }

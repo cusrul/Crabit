@@ -52,9 +52,13 @@ class _BatteryHistoryPanelState extends State<BatteryHistoryPanel> {
               !time.isAfter(now);
         });
 
-        return Card(
+        return Container(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(18),
+          ),
           child: Padding(
-            padding: const EdgeInsets.all(18),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -117,47 +121,49 @@ class _BatteryHistoryPanelState extends State<BatteryHistoryPanel> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                SizedBox(
-                  height: 174,
-                  width: double.infinity,
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CustomPaint(
-                        key: const ValueKey('battery-history-chart'),
-                        painter: _BatteryHistoryPainter(
-                          samples: samples,
-                          historyWindow: _window,
-                          metric: _metric,
-                          now: now,
-                          colors: colors,
-                          labelStyle: Theme.of(context).textTheme.bodySmall ??
-                              const TextStyle(),
+                // An empty grid says nothing; the card keeps a one-line stub
+                // until the watch supplies a drawable sample.
+                if (validInRange)
+                  SizedBox(
+                    height: MediaQuery.sizeOf(context).width < 600 ? 132 : 174,
+                    width: double.infinity,
+                    child: CustomPaint(
+                      key: const ValueKey('battery-history-chart'),
+                      painter: _BatteryHistoryPainter(
+                        samples: samples,
+                        historyWindow: _window,
+                        metric: _metric,
+                        now: now,
+                        colors: colors,
+                        labelStyle: Theme.of(context).textTheme.bodySmall ??
+                            const TextStyle(),
+                      ),
+                    ),
+                  )
+                else
+                  Container(
+                    key: const ValueKey('battery-history-chart-empty'),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.show_chart,
+                          size: 18, color: colors.onSurfaceVariant),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '暂无有效读数，连接手表后自动采集',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(color: colors.onSurfaceVariant),
                         ),
                       ),
-                      if (!validInRange)
-                        Center(
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: colors.surface.withValues(alpha: 0.9),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
-                              child: Text(
-                                '暂无可绘制的有效读数',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(color: colors.onSurfaceVariant),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
+                    ]),
                   ),
-                ),
                 const SizedBox(height: 10),
                 Row(
                   children: [

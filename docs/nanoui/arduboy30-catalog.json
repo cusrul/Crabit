@@ -1,6 +1,7 @@
 {
   "schema": "crabit-arduboy30-catalog-v1",
   "updated": "2026-11-17",
+  "baseline": "a628bf5",
   "outcome": "21 additional Arduboy games retained after stopping expansion (not 30, not 15); each port independently selectable; the six built-in games remain always-on rows in the same 27-row C++ registry with five gameplay categories; the default six-game menu is unchanged; the arduboy30 name is kept for compatibility",
   "existing_games_excluded": [
     "hollow",

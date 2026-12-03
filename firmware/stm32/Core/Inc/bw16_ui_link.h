@@ -34,6 +34,10 @@ inline const char*& failureStorage() {
     static const char* value = nullptr;
     return value;
 }
+inline bool& returnStorage() {
+    static bool value = false;
+    return value;
+}
 
 inline Status status() { return statusStorage(); }
 inline uint16_t requestId() { return requestStorage(); }
@@ -45,6 +49,7 @@ inline const char* failure() { return failureStorage(); }
 inline uint16_t begin() {
     statusStorage() = Status::Waiting;
     failureStorage() = nullptr;
+    returnStorage() = false;
     uint16_t next = sequenceStorage();
     if (next < 0x8000u || next == 0xFFFFu) next = 0x8000u;
     else ++next;
@@ -57,6 +62,7 @@ inline void cancel() {
     statusStorage() = Status::Idle;
     requestStorage() = 0;
     failureStorage() = nullptr;
+    returnStorage() = false;
 }
 
 inline bool matches(uint16_t id) {
@@ -68,6 +74,11 @@ inline bool matches(uint16_t id) {
 // STM32 firmware) must not be treated as a successful UI claim.
 inline bool acceptAck(uint16_t id, const char* value) {
     if (!matches(id)) return false;
+    if (value && strcmp(value, "UI_RETURN") == 0) {
+        if (statusStorage() != Status::Ready) return false;
+        returnStorage() = true;
+        return true;
+    }
     if (statusStorage() != Status::Waiting) return true;  // duplicate ack
     if (value == nullptr) return false;
     if (strcmp(value, "UI_READY") == 0) {
@@ -86,6 +97,12 @@ inline bool acceptAck(uint16_t id, const char* value) {
         return false;
     }
     return true;
+}
+
+inline bool takeReturnRequest() {
+    const bool requested = returnStorage();
+    returnStorage() = false;
+    return requested;
 }
 
 }  // namespace Bw16Ui

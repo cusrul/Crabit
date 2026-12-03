@@ -9,6 +9,7 @@
 #include "companion_ble.h"
 #include "components/clock_face_action.h"
 #include "components/inverted_surface.h"
+#include "components/lulu_watch_face.h"
 #include "../../../../shared/ui/animated_time.h"
 #include <cmath>
 #include <cstdio>
@@ -55,6 +56,8 @@ class ClockApp : public Application {
     int battery_percentage = -1;
     uint32_t date_key = 0, last_update = 0;
     Crabit::WatchFaces::TimeTransition time_transition;
+    uint32_t lulu_frame_at = 0;
+    uint8_t lulu_frame = 0;
 
     void readTime(uint32_t now, bool animate) {
         RTC_TimeTypeDef time{};
@@ -224,12 +227,26 @@ class ClockApp : public Application {
     }
     void onTick() override {
         const uint32_t now = hal_get_ticks();
+        const uint8_t face = Crabit::validWatchFace(sys_cfg.watch_face);
+        if (face == static_cast<uint8_t>(Crabit::WatchFace::Lulu)) {
+            const uint32_t steps = (now - lulu_frame_at) / LuluWatchFace::frame_ms;
+            if (steps) {
+                lulu_frame_at += steps * LuluWatchFace::frame_ms;
+                lulu_frame = (lulu_frame + steps) % LuluWatchFace::frame_count;
+                if (WindowManager::instance)
+                    WindowManager::instance->markDirty();
+            }
+            if (now - last_update >= 500) {
+                last_update = now;
+                readTime(now, false);
+            }
+            return;
+        }
         if (now - last_update < 500)
             return;
         last_update = now;
         const uint32_t previous_transition = time_transition.started;
         readTime(now, true);
-        const uint8_t face = Crabit::validWatchFace(sys_cfg.watch_face);
         if (face == static_cast<uint8_t>(Crabit::WatchFace::Liquid) ||
             face == static_cast<uint8_t>(Crabit::WatchFace::Minimal)) {
             if (time_transition.started != previous_transition && WindowManager::instance)
@@ -245,6 +262,12 @@ class ClockApp : public Application {
         const uint32_t now = hal_get_ticks();
         readTime(now, false);
         const uint8_t face = Crabit::validWatchFace(sys_cfg.watch_face);
+        if (face == static_cast<uint8_t>(Crabit::WatchFace::Lulu)) {
+            lulu_frame_at = now;
+            lulu_frame = 0;
+            return new ClockFaceAction(
+                new LuluWatchFace(time_transition.current, &date_text, &lulu_frame), openMenu);
+        }
         if (face == static_cast<uint8_t>(Crabit::WatchFace::Liquid) ||
             face == static_cast<uint8_t>(Crabit::WatchFace::Minimal)) {
             return new ClockFaceAction(

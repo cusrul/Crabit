@@ -17,6 +17,10 @@ private:
     uint8_t buffer[1024];
     int applied_contrast = -1;
     bool applied_dim = false;
+#if CRABIT_BW16_UI_FRAME_TRACE
+    uint32_t pending_digest = 0, reported_digest = 0;
+    bool digest_pending = false, digest_reported = false;
+#endif
 
     void oled_write_byte(uint8_t dat, uint8_t cmd) {
         digitalWrite(OLED_DC, cmd ? HIGH : LOW);
@@ -67,7 +71,32 @@ public:
             for (int n = 0; n < 128; n++) SPI.transfer(buffer[i * 128 + n]);
             digitalWrite(OLED_CS, HIGH);
         }
+#if CRABIT_BW16_UI_FRAME_TRACE
+        // FNV-1a over the exact flushed frame; reported once per change so the
+        // host can tell a rendered App screen from a stale or blank one.
+        uint32_t digest = 2166136261u;
+        for (int i = 0; i < 1024; i++) {
+            digest ^= buffer[i];
+            digest *= 16777619u;
+        }
+        if (!digest_reported || digest != reported_digest) {
+            pending_digest = digest;
+            digest_pending = true;
+        }
+#endif
     }
+
+#if CRABIT_BW16_UI_FRAME_TRACE
+    // One-shot handoff of the newest flushed frame digest to the link reporter.
+    bool takeFrameDigest(uint32_t& out) {
+        if (!digest_pending) return false;
+        digest_pending = false;
+        reported_digest = pending_digest;
+        digest_reported = true;
+        out = pending_digest;
+        return true;
+    }
+#endif
 
     int16_t width() override { return 128; }
     int16_t height() override { return 64; }

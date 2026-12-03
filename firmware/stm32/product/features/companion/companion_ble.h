@@ -65,5 +65,15 @@ void observeModeStatus(const char* value); // Every sys/ble event, before cache 
 // Atomics exported through these read-only helpers for the sensor task.
 bool hardwareActive();
 bool hardwareTransitioning();
+
+// Read-only, UI-task view of the companion link for other subsystems such as
+// SDK apps. It observes the same fields the pair prompt already uses and never
+// starts, stops, boots, admits, authenticates or sends anything, so calling it
+// cannot change a guard, a deadline or the radio. NotSupported is reserved for
+// platforms without this feature; this product always reports at least Offline.
+// The legacy autostart and PING-probe branches never report Connected or
+// Authenticated because neither verifies the ordinary transport and pair state.
+enum class LinkState : uint8_t { NotSupported = 0, Offline, Connected, Authenticated };
+LinkState linkState();
 } }
 #endif

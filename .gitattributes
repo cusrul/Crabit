@@ -1,0 +1,4 @@
+sdk/container/entrypoint.sh text eol=lf
+sdk/workshop/author-entrypoint.sh text eol=lf
+sdk/workshop/workshop_mcp.sh text eol=lf
+firmware/rtl8720dn/NanoUI/app/apps/games/** -text

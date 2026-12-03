@@ -28,6 +28,15 @@ public:
     };
 
     static bool init();
+#if defined(CRABIT_SDK_KV_ADAPTER_PROBE)
+    // Shares the writer/reset mutex without opening the Flash controller.
+    static bool tryHoldForAppKvRead();
+    static void releaseAppKvRead();
+#endif
+#if CRABIT_STM32_USB_DFU_CONTROL
+    static bool tryHoldForReset();
+    static void releaseResetHold();
+#endif
     static Result read(uint32_t address, void* data, size_t length);
     static void clearErrors();
     static void flushCaches();

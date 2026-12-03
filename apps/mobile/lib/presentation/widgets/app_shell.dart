@@ -28,14 +28,12 @@ class _AppShellState extends State<AppShell> {
     }
   }
 
-  static const labels = ['设备', 'USB 工具', '无线记录', '设置', '调试', '时间与天气'];
+  static const labels = ['设备', '工坊', '工具', '设置'];
   static const icons = [
     Icons.watch_outlined,
-    Icons.keyboard_outlined,
-    Icons.wifi_tethering_outlined,
-    Icons.tune,
-    Icons.terminal,
-    Icons.wb_cloudy_outlined
+    Icons.auto_awesome_outlined,
+    Icons.handyman_outlined,
+    Icons.tune
   ];
 
   @override

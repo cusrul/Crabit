@@ -61,10 +61,17 @@ class RenderModernDetailView : public RenderObject {
             textAnim.jumpTo(15);
             textAnim.set(0);
         }
-        float bw = barAnim.update();
-        float ty = textAnim.update();
+        barAnim.update();
+        textAnim.update();
+        // Keep the final rasterized pixels independent of approach direction.
+        if (barAnim.isStable() && barAnim.value != barAnim.target)
+            barAnim.jumpTo(barAnim.target);
+        if (textAnim.isStable() && textAnim.value != textAnim.target)
+            textAnim.jumpTo(textAnim.target);
         if (!barAnim.isStable() || !textAnim.isStable())
             WindowManager::instance->markDirty();
+        const float bw = barAnim.value;
+        const float ty = textAnim.value;
         if (curr >= 0 && curr < (int)titles.size()) {
             if (bw > 0.5f)
                 canvas->fillRect(p.x + 8, p.y + 2, (int16_t)bw, 12, C_WHITE);

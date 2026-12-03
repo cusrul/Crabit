@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "frames": 12,
+  "step_ms": 100,
+  "clock_ms": 0,
+  "actions": [],
+  "expected_bmp_sha256": "fff86d664961013e81ff2e7bc0770bf53bd644b6842ef1fa72136b3a6ba4274f"
+}

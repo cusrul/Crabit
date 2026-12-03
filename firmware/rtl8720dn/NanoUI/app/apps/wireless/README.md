@@ -7,10 +7,9 @@ The shared wireless services live in `../../core/`:
 - `webserver.h`, `debug.h`
 
 This is a migration state, not the final package layout. New wireless apps must
-use `apps/wireless/<id>/` with `app.h` + `README.md` + `LICENSE`, register once
-in `app/arduboy30_registry.h`, and declare `wifi`/`ble`/`radio-owner` permissions
-in the README. Existing apps will move to per-app directories only with their own
-compile and hardware regression, not as part of a cosmetic sweep.
+use `apps/wireless/<id>/app.json` + `app.h` and declare `wifi`/`ble`/
+`radio-owner` permissions. Existing apps will move to per-app directories only
+with their own compile and hardware regression, not as part of a cosmetic sweep.
 
 Do not treat the presence of a header here as proof of radio coexistence,
 authorization or hardware acceptance. Follow the existing radio-owner rules and

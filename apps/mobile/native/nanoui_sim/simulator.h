@@ -25,11 +25,6 @@ CRABIT_NANOUI_SIM_API void crabit_sim_button(int32_t key, int32_t pressed, uint3
 /* Borrowed 1024-byte row-major 128x64 packed-MSB frame; valid until stop. */
 CRABIT_NANOUI_SIM_API const uint8_t* crabit_sim_frame(void);
 CRABIT_NANOUI_SIM_API uint32_t crabit_sim_generation(void);
-CRABIT_NANOUI_SIM_API int32_t crabit_sim_set_clock(uint32_t local_epoch_seconds);
-CRABIT_NANOUI_SIM_API int32_t crabit_sim_set_weather(uint32_t date_yyyymmdd, int32_t wmo_code,
-                                                      int32_t low_tenths, int32_t high_tenths,
-                                                      int32_t rain_percent, uint32_t fetched_epoch_seconds);
-CRABIT_NANOUI_SIM_API int32_t crabit_sim_show_clock(void);
 
 #ifdef __cplusplus
 }

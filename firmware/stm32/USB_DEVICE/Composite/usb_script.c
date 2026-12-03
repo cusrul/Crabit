@@ -186,6 +186,11 @@ void CrabitUsb_ScriptHandle(const char *command, size_t length,
 
   if (reply == NULL || capacity == 0U) return;
   reply[0] = '\0';
+  if (command != NULL && span_equals(command, length, "capabilities")) {
+    (void)snprintf(reply, capacity < SCRIPT_REPLY_MAX ? capacity : SCRIPT_REPLY_MAX,
+                   "keyboard=standard-v1");
+    return;
+  }
   timed_out = sync_backend(now);
 
   if (command == NULL || length > SCRIPT_COMMAND_MAX) {

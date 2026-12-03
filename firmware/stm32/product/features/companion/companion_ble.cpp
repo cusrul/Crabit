@@ -156,6 +156,23 @@ bool active() { return state.active() || legacy_active || modeActive(); }
 bool transitioning() { return state.transitioning() || legacy_stop_requested || modeTransitioning(); }
 bool hardwareActive() { return hardware_active.load(std::memory_order_acquire); }
 bool hardwareTransitioning() { return hardware_transitioning.load(std::memory_order_acquire); }
+LinkState linkState() {
+    // The diagnostic PING/PONG probe never owns the ordinary companion link,
+    // so it cannot report a connection even if its radio is up.
+    if (CompanionProbe::Enabled) return LinkState::Offline;
+    // Only the ordinary mode branch models transport plus RAM pairing. Any
+    // other phase (off, starting, stopping or failed) and the legacy autostart
+    // branch leave this at Offline instead of inferring a link.
+    if (mode_phase != ModePhase::Running) return LinkState::Offline;
+    // Authentication is latched only by a correlated AUTHENTICATED report that
+    // already required a verified UART and a connected transport; it is reset
+    // on disconnect, stop and failure. Re-check both preconditions so a stale
+    // flag can never outlive them.
+    if (mode_connected && mode_uart_verified && mode_pair.authenticated)
+        return LinkState::Authenticated;
+    if (mode_connected) return LinkState::Connected;
+    return LinkState::Offline;
+}
 bool uartProbeOnly() { return CompanionProbe::Enabled; }
 bool legacyAutostartAllowed() { return !CompanionProbe::SkipLegacyAutostart; }
 void observeProbePong(const char* value) {
@@ -255,6 +272,10 @@ bool adoptModeBle() {
     mode_phase = ModePhase::Running;
     mode_status = mode_connected ? "CONNECTED" : "ADVERTISING";
     synchronizeFlags();
+    // SysPower::tick is suppressed while AMEBA owns the session, so its idle
+    // clock still reads the long-press. Without this the first tick after the
+    // App exits can blank the panel immediately instead of after screen_off.
+    SysPower::feed();
     return true;
 }
 void finishModeBleStart(const char* result) {

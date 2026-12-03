@@ -30,6 +30,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "stm32_usb_dfu.h"
+#if CRABIT_MSP_PROBE
+#include "msp_probe.h"
+#endif
 
 /* USER CODE END Includes */
 
@@ -74,6 +78,17 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+#if CRABIT_STM32_USB_DFU_CONTROL
+  CrabitDfu_EarlyBoot();
+#endif
+#if CRABIT_MSP_PROBE
+  // Development-only A9 measurement. Runs after the protected DFU early-boot
+  // decision (so that path keeps its exact RAM content and timing) and before
+  // HAL_Init()/any peripheral or power sequence. The paint covers clock setup,
+  // every interrupt handler and a later STOP2 wake. The option is off in every
+  // ordinary image; see Core/Inc/msp_probe.h for what it can and cannot say.
+  CrabitMspProbe_Paint();
+#endif
 
   /* USER CODE END 1 */
 

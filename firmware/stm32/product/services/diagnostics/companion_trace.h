@@ -22,7 +22,14 @@ enum Event : uint16_t {
     TimeRx, TimeQueued, TimeHandled, TimeRejected, TimeApplied, TimeReadback, TimeResult,
     UiEntry, UiStage, UiHeartbeat, ModeQueued, ModeTxBegin, ModeTxEnd,
     BleStopRequested, BleOffComplete, BleResumeQueued,
-    BwUiInitBegin, BwUiOledReady, BwUiLauncherReady
+    BwUiInitBegin, BwUiOledReady, BwUiLauncherReady, UiClaimConfirmed, UiDiagRequest, UiDiagClosed,
+    // Appended: the BW16 reports a changed OLED frame digest for the SDK bench,
+    // and the STM32 reports its own panel digest and dispatched menu keys.
+    UiFrame, UiKey,
+    // Appended for A9: bounded BW16 memory telemetry. Each record carries two
+    // decimal byte counts; a 0xFFFFFFFF field means "not measured" and is never
+    // stored as 0. Values are cumulative device counters, not per-session use.
+    BwMemHeap, BwMemStack, BwMemRejected
 };
 void record(Event event, uint16_t session = 0, uint32_t a = 0, uint32_t b = 0);
 void message(const char* topic, const char* value, uint16_t session);

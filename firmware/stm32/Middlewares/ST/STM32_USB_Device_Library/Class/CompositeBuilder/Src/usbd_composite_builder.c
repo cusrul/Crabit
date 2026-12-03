@@ -946,6 +946,9 @@ static void  USBD_CMPSIT_CDCDesc(USBD_HandleTypeDef *pdev, uint32_t pConf, __IO 
   pACMDesc->bDescriptorType = 0x24U;
   pACMDesc->bDescriptorSubtype = 0x02U;
   pACMDesc->bmCapabilities = 0x02U;
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+  pACMDesc->bmCapabilities |= 0x04U; /* SEND_BREAK sideband for automated bridge exit */
+#endif
   *Sze += (uint32_t)sizeof(USBD_CDCACMFuncDescTypeDef);
 
   /* Union Functional Descriptor*/

@@ -11,6 +11,20 @@
 #include "topics.h"
 #include "usb.h"
 
+namespace {
+bool formatSnapshotNumber(char (&out)[20], float value, unsigned precision) {
+    const unsigned long scale = precision == 3 ? 1000ul : 100ul;
+    const double magnitude = (double)fabsf(value);
+    const double scaled = magnitude * scale;
+    if (!(scaled <= 4294967295.0)) return false;
+    const double biased = scaled + 0.5;
+    unsigned long rounded = (unsigned long)biased;
+    if ((rounded & 1ul) && biased == (double)rounded) --rounded;
+    return snprintf(out, sizeof(out), "%s%lu.%0*lu",
+        signbit(value) ? "-" : "", rounded / scale, (int)precision, rounded % scale) > 0;
+}
+}
+
 bool DiagnosticService::handleEarly(const CrabitWire::Message& message) {
     if (strcmp(message.topic, Topics::DiagBattery) == 0) {
         if (message.value_len != 4 || memcmp(message.value, "read", 4) != 0) {
@@ -72,23 +86,26 @@ void DiagnosticService::handleLate(const CrabitWire::Message& message) {
             const auto& battery = snapshot.battery;
             const int percent = battery.is_valid && battery.percent >= 0 && battery.percent <= 100
                 ? battery.percent : -1;
-            const int written = snprintf(value, sizeof(value),
-                     "imu=%.3f,%.3f,%.3f;opt=%ld,%ld,%d;bmp=%.2f,%.2f;bat=%d;at=%lu;age=%lu",
-                     (double)snapshot.imu.ax, (double)snapshot.imu.ay,
-                     (double)snapshot.imu.az, (long)snapshot.optical.dx,
+            char ax[20], ay[20], az[20], pressure[20], temperature[20];
+            const bool numbers_valid =
+                formatSnapshotNumber(ax, snapshot.imu.ax, 3) &&
+                formatSnapshotNumber(ay, snapshot.imu.ay, 3) &&
+                formatSnapshotNumber(az, snapshot.imu.az, 3) &&
+                formatSnapshotNumber(pressure, snapshot.pressure.pressure, 2) &&
+                formatSnapshotNumber(temperature, snapshot.pressure.temperature, 2);
+            const unsigned long published_at = snapshot.published_at;
+            const unsigned long age = uint32_t(HAL_GetTick() - snapshot.published_at);
+            const int written = numbers_valid ? snprintf(value, sizeof(value),
+                     "imu=%s,%s,%s;opt=%ld,%ld,%d;bmp=%s,%s;bat=%d;at=%lu;age=%lu",
+                     ax, ay, az, (long)snapshot.optical.dx,
                      (long)snapshot.optical.dy, snapshot.optical.lifted ? 1 : 0,
-                     (double)snapshot.pressure.pressure,
-                     (double)snapshot.pressure.temperature,
-                      percent, (unsigned long)snapshot.published_at,
-                     (unsigned long)(uint32_t(HAL_GetTick() - snapshot.published_at)));
+                     pressure, temperature, percent, published_at, age) : -1;
             if (written < 0 || (size_t)written >= sizeof(value)) {
                 snprintf(value, sizeof(value), "unavailable;at=%lu;age=%lu",
-                         (unsigned long)snapshot.published_at,
-                         (unsigned long)(uint32_t(HAL_GetTick() - snapshot.published_at)));
+                         published_at, age);
             }
         } else {
-            strncpy(value, "unavailable", sizeof(value) - 1);
-            value[sizeof(value) - 1] = '\0';
+            memcpy(value, "unavailable", sizeof("unavailable"));
         }
         CrabitLink::send(Topics::DiagSnapshot, value, message.request_id);
     }

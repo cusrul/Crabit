@@ -7,6 +7,32 @@ import 'package:crabit_watch_app/core/theme/app_theme.dart';
 import 'package:crabit_watch_app/presentation/widgets/battery_history_panel.dart';
 
 void main() {
+  testWidgets('an empty history keeps the card to a one-line stub',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final controller = BatteryHistoryController(
+      gateway: _Gateway(),
+      store: _Store(const []),
+    );
+    addTearDown(controller.dispose);
+    await controller.initialized;
+
+    await tester.pumpWidget(MaterialApp(
+      theme: AppTheme.lightTheme,
+      home: Scaffold(body: BatteryHistoryPanel(controller: controller)),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('battery-history-chart')), findsNothing);
+    expect(find.byKey(const ValueKey('battery-history-chart-empty')),
+        findsOneWidget);
+    expect(find.text('暂无有效读数，连接手表后自动采集'), findsOneWidget);
+  });
+
   testWidgets('shows deterministic history, selectors, stale state, and export',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
