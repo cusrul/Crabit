@@ -1,0 +1,88 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    "/etc/opencode/crabit-workshop.md"
+  ],
+  "permissions": [
+    {
+      "action": "*",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "shell",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "execute",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "subagent",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "skill",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "webfetch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "websearch",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "read",
+      "resource": "**",
+      "effect": "allow"
+    },
+    {
+      "action": "glob",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "grep",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "list",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "external_directory",
+      "resource": "/opt/crabit/*",
+      "effect": "allow"
+    },
+    {
+      "action": "read",
+      "resource": "/opt/crabit/*",
+      "effect": "allow"
+    },
+    {
+      "action": "edit",
+      "resource": "**",
+      "effect": "allow"
+    },
+    {
+      "action": "crabit_app_workshop_propose_phone_write",
+      "resource": "*",
+      "effect": "allow"
+    },
+    {
+      "action": "crabit-app-workshop_propose_phone_write",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ]
+}

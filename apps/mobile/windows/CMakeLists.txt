@@ -63,6 +63,41 @@ install(TARGETS crabit_nanoui_sim
 # them to the application.
 include(flutter/generated_plugins.cmake)
 
+# MSBuild evaluates NuGet .targets imports before building dependencies. On a
+# clean tree the legacy plugin's PRE_BUILD download is therefore too late.
+if(TARGET flutter_inappwebview_windows_plugin AND
+   TARGET flutter_inappwebview_windows_DEPENDENCIES_DOWNLOAD)
+  function(crabit_prepare_inappwebview_package NAME VERSION)
+    if(EXISTS "${CMAKE_BINARY_DIR}/packages/${NAME}/build/native/${NAME}.targets")
+      return()
+    endif()
+    if(NOT NUGET)
+      message(FATAL_ERROR "nuget.exe must be on PATH to build the Windows WebView plugins.")
+    endif()
+    execute_process(
+      COMMAND "${NUGET}" install "${NAME}" -Version "${VERSION}"
+        -ExcludeVersion -OutputDirectory "${CMAKE_BINARY_DIR}/packages" -NonInteractive
+      RESULT_VARIABLE result)
+    if(NOT result STREQUAL "0")
+      message(FATAL_ERROR "NuGet could not install ${NAME} ${VERSION}: ${result}")
+    endif()
+  endfunction()
+  # Match the pinned flutter_inappwebview_windows package in pubspec.lock.
+  crabit_prepare_inappwebview_package(Microsoft.Windows.ImplementationLibrary 1.0.231216.1)
+  crabit_prepare_inappwebview_package(Microsoft.Web.WebView2 1.0.2792.45)
+  crabit_prepare_inappwebview_package(nlohmann.json 3.11.2)
+  add_dependencies(flutter_inappwebview_windows_plugin
+    flutter_inappwebview_windows_DEPENDENCIES_DOWNLOAD)
+endif()
+# Both plugins download into the same package folder. Keep their build-time
+# installs and compilations ordered so the newer WebView2 SDK is installed last.
+if(TARGET webview_all_windows_deps AND TARGET flutter_inappwebview_windows_plugin)
+  add_dependencies(webview_all_windows_deps flutter_inappwebview_windows_plugin)
+endif()
+if(TARGET webview_all_windows_plugin AND TARGET flutter_inappwebview_windows_plugin)
+  add_dependencies(webview_all_windows_plugin flutter_inappwebview_windows_plugin)
+endif()
+
 
 # === Installation ===
 # Support files are copied into place next to the executable, so that it can

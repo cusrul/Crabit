@@ -46,10 +46,14 @@ struct BatteryProbe {
     unsigned reg(unsigned i) const { return i < count ? raw[i] : 0x100u; }
 
     void log(uint32_t tick) const {
+#if CRABIT_DIAG_TEXT
         const int mv = count == sizeof(regs) ? ((raw[6] & 0x1f) << 8) | raw[7] : -1;
         const int charging = count >= 5 ? ((raw[4] & 0x60) == 0x20 ? 1 : 0) : -1;
         USB_LOG("[BAT] at=%lu A4=%02X A2=%02X 18=%02X 00=%02X 01=%02X 68=%02X mv=%d charging=%d\r\n",
                 (unsigned long)tick, reg(0), reg(1), reg(2), reg(3), reg(4), reg(5), mv, charging);
+#else
+        (void)tick;
+#endif
     }
 };
 
@@ -146,7 +150,7 @@ void Task_SensorHub(void *pvParameters) {
             
             if (HAL_GetTick() - last_log_tick > 2000) {
                 last_log_tick = HAL_GetTick();
-                
+#if CRABIT_DIAG_TEXT
                 size_t free_heap = xPortGetFreeHeapSize();
                 size_t min_heap  = xPortGetMinimumEverFreeHeapSize();
                 // 按当前 FreeRTOS 配置计算已用堆空间。
@@ -163,6 +167,7 @@ void Task_SensorHub(void *pvParameters) {
                         (unsigned int)(free_heap / 1024), 
                         (unsigned int)(ui_w + ui_r + ui_v),
                         (unsigned int)(min_heap / 1024));
+#endif
             }
         } else if (SysPower::canPollGesture() && I2cBus::lock(20)) {
             // Screen-only sleep keeps QMI powered. Poll only this sensor;

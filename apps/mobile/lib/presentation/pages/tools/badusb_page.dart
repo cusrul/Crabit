@@ -1,14 +1,18 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:hive_flutter/hive_flutter.dart';
 
 import '../../../core/usb/usb_device_client.dart';
 import '../../../core/usb/usb_device_gateway.dart';
 import '../../../core/usb/usb_script_protocol.dart';
+import '../../../core/scripts/deepseek_key_store.dart';
+import '../../../core/scripts/deepseek_script_client.dart';
 import '../../../core/scripts/usb_script.dart';
 import '../../../core/scripts/usb_script_composer.dart';
 import '../../../core/scripts/usb_script_repository.dart';
+import '../../../core/scripts/workshop_script_link.dart';
 import '../../../core/managers/storage_manager.dart';
 import '../../../core/managers/ble_manager.dart' show bleTimingEnabled;
 
@@ -18,13 +22,24 @@ const _examples = <UsbScript>[
   UsbScript(id: 'example-delay', title: '等待 100ms', body: 'DELAY 100'),
   UsbScript(id: 'example-enter', title: '回车', body: 'ENTER'),
 ];
+const _runNoticeSeenKey = 'usb_run_notice_seen';
 
 class BadUsbPage extends StatefulWidget {
-  const BadUsbPage({super.key, this.repository, this.gateway});
+  const BadUsbPage({
+    super.key,
+    this.repository,
+    this.gateway,
+    this.aiClient,
+    this.aiKeyStore,
+    this.settings,
+  });
 
   /// Injected for deterministic tests; production uses the initialized settings box.
   final UsbScriptRepository? repository;
   final UsbDeviceGateway? gateway;
+  final ScriptWritingClient? aiClient;
+  final DeepSeekKeyStore? aiKeyStore;
+  final Box<dynamic>? settings;
 
   @override
   State<BadUsbPage> createState() => _BadUsbPageState();
@@ -34,14 +49,42 @@ class _BadUsbPageState extends State<BadUsbPage>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final TabController _tabController;
   final _scriptController = TextEditingController();
+  final _aiSandboxController = TextEditingController();
+  final _aiSandboxFocus = FocusNode();
   final _nameController = TextEditingController();
-  final _liveBufferController = TextEditingController();
+  final _aiModelController = TextEditingController(text: 'deepseek-flash');
+  final _aiKeyController = TextEditingController();
+  final _aiPromptController = TextEditingController();
+  final _aiPromptFocus = FocusNode();
+  final _aiChatScroll = ScrollController();
+  final _aiChatEnd = GlobalKey();
+  int _aiScrollInteraction = 0;
+  final _aiChatPointers = <int>{};
+  final _aiMessages = <DeepSeekMessage>[];
   late final UsbScriptRepository _repository;
   late final UsbDeviceGateway _gateway;
   late final UsbDeviceClient _deviceClient;
+  late final ScriptWritingClient _aiClient;
+  late final DeepSeekKeyStore _aiKeyStore;
+  Box<dynamic>? _settings;
+  bool _runNoticeSeen = false;
+  bool _runNoticeDismissed = false;
   List<UsbScript> _scripts = [];
   bool _loading = true;
   bool _saving = false;
+  bool _aiBusy = false;
+  bool _aiKeyBusy = false;
+  bool _aiKeyLoaded = false;
+  bool _aiKeyVisible = false;
+  bool _aiKeyReplacing = false;
+  bool _aiSettingsOpen = false;
+  bool _aiShowDraft = false;
+  String? _aiSavedKey;
+  String? _aiKeyError;
+  String? _aiError;
+  String? _aiDraftNotice;
+  String _sandboxText = '';
+  DeepSeekCancelToken? _aiCancel;
   String? _error;
   String? _editingScriptId;
   UsbDeviceReply? _deviceReply;
@@ -59,11 +102,135 @@ class _BadUsbPageState extends State<BadUsbPage>
     _tabController = TabController(length: 3, vsync: this)
       ..addListener(_syncStatusPolling);
     _scriptController.addListener(_onDraftChanged);
-    _repository = widget.repository ??
-        HiveUsbScriptRepository(Hive.box(StorageManager.boxSettings));
+    _aiSandboxController.addListener(_onSandboxChanged);
+    _aiSandboxFocus.addListener(_onDraftChanged);
+    _aiPromptFocus.addListener(_onDraftChanged);
+    _settings = widget.settings ??
+        (Hive.isBoxOpen(StorageManager.boxSettings)
+            ? Hive.box(StorageManager.boxSettings)
+            : null);
+    _runNoticeSeen = _settings?.get(_runNoticeSeenKey) == true;
+    _repository = widget.repository ?? HiveUsbScriptRepository(_settings!);
     _gateway = widget.gateway ?? BleUsbDeviceGateway();
     _deviceClient = UsbDeviceClient(gateway: _gateway);
+    _aiClient = widget.aiClient ?? DeepSeekScriptClient();
+    _aiKeyStore = widget.aiKeyStore ?? SecureDeepSeekKeyStore();
+    WorkshopScriptLink.instance.changes.addListener(_onSharedScriptsChanged);
+    _loadAiKey();
     _loadScripts();
+    if (_gateway is SessionUsbDeviceGateway && _gateway.isProductReady) {
+      unawaited(_discoverKeyboard());
+    }
+  }
+
+  Future<void> _discoverKeyboard() async {
+    try {
+      await (_gateway as SessionUsbDeviceGateway).discoverKeyboardCapability();
+    } on Object {
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _loadAiKey() async {
+    try {
+      final stored = (await _aiKeyStore.read())?.trim();
+      if (!mounted) return;
+      setState(() {
+        _aiSavedKey = stored == null || stored.isEmpty ? null : stored;
+        _aiKeyLoaded = true;
+      });
+    } on Object {
+      if (!mounted) return;
+      setState(() {
+        _aiKeyLoaded = true;
+        _aiKeyError = '无法读取已保存的 API Key；本次可手动输入。';
+      });
+    }
+  }
+
+  String? get _aiKeyForGeneration {
+    final typed = _aiKeyController.text.trim();
+    if (typed.isNotEmpty) return typed;
+    if (_aiKeyReplacing) return null;
+    return _aiSavedKey;
+  }
+
+  Future<void> _rememberAiKey() async {
+    if (_aiKeyBusy) return;
+    final String key;
+    try {
+      key = normalizeDeepSeekApiKey(_aiKeyController.text);
+    } on FormatException catch (error) {
+      setState(() => _aiKeyError = error.message);
+      return;
+    }
+    setState(() {
+      _aiKeyBusy = true;
+      _aiKeyError = null;
+    });
+    try {
+      await _aiKeyStore.write(key);
+      if (!mounted) return;
+      setState(() {
+        _aiSavedKey = key;
+        _aiKeyController.clear();
+        _aiKeyVisible = false;
+        _aiKeyReplacing = false;
+        _aiKeyError = null;
+      });
+    } on Object {
+      if (!mounted) return;
+      setState(() {
+        _aiKeyError = '无法确认 API Key 是否已保存；可继续使用或稍后重试。';
+      });
+    } finally {
+      if (mounted) setState(() => _aiKeyBusy = false);
+    }
+  }
+
+  Future<void> _clearAiKey() async {
+    if (_aiKeyBusy) return;
+    setState(() {
+      _aiKeyBusy = true;
+      _aiKeyError = null;
+    });
+    try {
+      await _aiKeyStore.delete();
+      if (!mounted) return;
+      setState(() {
+        _aiSavedKey = null;
+        _aiKeyController.clear();
+        _aiKeyVisible = false;
+        _aiKeyReplacing = false;
+        _aiKeyError = null;
+      });
+    } on Object {
+      if (!mounted) return;
+      setState(() {
+        _aiKeyError = '无法确认 API Key 是否已清除；请重试。';
+      });
+    } finally {
+      if (mounted) setState(() => _aiKeyBusy = false);
+    }
+  }
+
+  void _startReplaceAiKey() {
+    setState(() {
+      _aiKeyReplacing = true;
+      _aiKeyController.clear();
+      _aiKeyVisible = false;
+      _aiKeyError = null;
+    });
+  }
+
+  void _cancelReplaceAiKey() {
+    setState(() {
+      _aiKeyReplacing = false;
+      _aiKeyController.clear();
+      _aiKeyVisible = false;
+      _aiKeyError = null;
+    });
   }
 
   @override
@@ -80,6 +247,13 @@ class _BadUsbPageState extends State<BadUsbPage>
   }
 
   void _onDraftChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _onSandboxChanged() {
+    final text = _aiSandboxController.text;
+    if (text == _sandboxText) return;
+    _sandboxText = text;
     if (mounted) setState(() {});
   }
 
@@ -102,15 +276,32 @@ class _BadUsbPageState extends State<BadUsbPage>
 
   @override
   void dispose() {
+    WorkshopScriptLink.instance.changes.removeListener(_onSharedScriptsChanged);
     _scriptController.removeListener(_onDraftChanged);
     _scriptController.dispose();
+    _aiSandboxController.removeListener(_onSandboxChanged);
+    _aiSandboxController.dispose();
+    _aiSandboxFocus.removeListener(_onDraftChanged);
+    _aiSandboxFocus.dispose();
     _nameController.dispose();
-    _liveBufferController.dispose();
+    _aiCancel?.cancel();
+    _aiSavedKey = null;
+    _aiModelController.dispose();
+    _aiKeyController.dispose();
+    _aiPromptController.dispose();
+    _aiPromptFocus.removeListener(_onDraftChanged);
+    _aiPromptFocus.dispose();
+    _aiChatScroll.dispose();
     _statusPoll?.cancel();
     _tabController.removeListener(_syncStatusPolling);
     _tabController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _onSharedScriptsChanged() {
+    if (!mounted) return;
+    unawaited(_loadScripts());
   }
 
   void _syncStatusPolling() {
@@ -168,8 +359,15 @@ class _BadUsbPageState extends State<BadUsbPage>
 
   Future<void> _runLocalScript(String source) async {
     if (_deviceBusy || !_gateway.isProductReady) return;
+    final epoch = _deviceClient.readyEpoch;
     try {
-      validateUsbScript(source);
+      if (_gateway is SessionUsbDeviceGateway) {
+        await (_gateway as SessionUsbDeviceGateway).discoverKeyboardCapability();
+      }
+      if (epoch == null || epoch != _deviceClient.readyEpoch) {
+        throw StateError('设备连接已改变，请重新操作。');
+      }
+      validateUsbScript(source, capability: _deviceClient.keyboardCapability);
     } catch (error) {
       setState(() => _deviceError = '脚本无法运行：$error');
       return;
@@ -190,12 +388,14 @@ class _BadUsbPageState extends State<BadUsbPage>
         ],
       ),
     );
-    if (confirmed != true || !mounted || _deviceBusy) return;
+    if (confirmed != true || !mounted || _deviceBusy ||
+        epoch != _deviceClient.readyEpoch) return;
     var executionRequested = false;
     final operationWatch = bleTimingEnabled ? (Stopwatch()..start()) : null;
     await _performDeviceAction(() async {
       setState(() => _deviceProgress = '检查设备连接…');
       final status = await _deviceClient.status();
+      if (epoch != _deviceClient.readyEpoch) throw StateError('设备连接已改变。');
       if (!status.usbConnected) throw StateError('手表 USB 尚未连接主机。');
       if ({UsbRamState.running, UsbRamState.stopping}.contains(status.state)) {
         throw StateError('设备仍在运行或停止上一个脚本。');
@@ -282,10 +482,12 @@ class _BadUsbPageState extends State<BadUsbPage>
     await _performDeviceAction(() => _deviceClient.clear(id));
   }
 
-  Future<void> _saveScript() async {
-    final body = _scriptController.text;
+  Future<void> _saveScript() => _saveDraftBody(_scriptController.text);
+
+  Future<void> _saveDraftBody(String body, {bool copy = false}) async {
     if (body.trim().isEmpty || _saving) return;
-    final current = _scripts.where((script) => script.id == _editingScriptId);
+    final current =
+        _scripts.where((script) => !copy && script.id == _editingScriptId);
     _nameController.text = current.isEmpty ? '' : current.first.title;
     final name = await showDialog<String>(
       context: context,
@@ -309,19 +511,44 @@ class _BadUsbPageState extends State<BadUsbPage>
     );
     if (name == null || name.trim().isEmpty || !mounted) return;
     final id =
-        _editingScriptId ?? DateTime.now().microsecondsSinceEpoch.toString();
-    await _persist(() => _repository.save(UsbScript(
+        copy ? createUsbScriptId() : _editingScriptId ?? createUsbScriptId();
+    final saved = await _persist(() => _repository.save(UsbScript(
           id: id,
           title: name.trim(),
           body: body,
         )));
+    if (saved && mounted && !copy) setState(() => _editingScriptId = id);
+  }
+
+  Future<void> _importAiDraft() async {
+    final body = _aiSandboxController.text;
+    if (body.trim().isEmpty) return;
+    if (_scriptController.text.isNotEmpty) {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('替换工作台草稿？'),
+          content: const Text('工作台当前文本将被替换，请先保存需要保留的内容。'),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('取消')),
+            FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('确认替换')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+    }
+    _loadDraft(UsbScript(id: '', title: '', body: body));
   }
 
   Future<void> _deleteScript(UsbScript script) async {
     await _persist(() => _repository.delete(script.id));
   }
 
-  Future<void> _persist(Future<void> Function() operation) async {
+  Future<bool> _persist(Future<void> Function() operation) async {
     setState(() {
       _saving = true;
       _error = null;
@@ -338,8 +565,10 @@ class _BadUsbPageState extends State<BadUsbPage>
           content: Text('已保存到手机本地脚本库；未发送或执行。'),
         ));
       }
+      return true;
     } catch (error) {
       if (mounted) setState(() => _error = '本地保存失败：$error');
+      return false;
     } finally {
       if (mounted) setState(() => _saving = false);
     }
@@ -375,53 +604,83 @@ class _BadUsbPageState extends State<BadUsbPage>
           title: const Text('USB 工具'),
           bottom: TabBar(controller: _tabController, tabs: const [
             Tab(icon: Icon(Icons.edit_note), text: '脚本工作台'),
-            Tab(icon: Icon(Icons.keyboard), text: '文本预览'),
             Tab(
                 key: ValueKey('usb-device-tab'),
                 icon: Icon(Icons.usb),
                 text: '设备 RAM'),
+            Tab(
+                key: ValueKey('usb-ai-tab'),
+                icon: Icon(Icons.auto_awesome),
+                text: 'AI 编写'),
           ]),
         ),
-        body: Column(children: [
-          _notice(),
-          if (_deviceProgress != null || _deviceError != null)
-            Padding(
-              padding: const EdgeInsets.all(12),
-              child: Row(children: [
-                Expanded(
-                    child: Text(_deviceError ??
-                        (_deviceReply?.state == UsbRamState.done
-                            ? '脚本执行完成'
-                            : _deviceProgress!))),
-                TextButton(
-                    onPressed: _deviceBusy ? null : _refreshDeviceStatus,
-                    child: const Text('查询状态')),
-                OutlinedButton.icon(
-                    onPressed: !_deviceBusy &&
-                            {
-                              UsbRamState.ready,
-                              UsbRamState.running,
-                              UsbRamState.stopping
-                            }.contains(_deviceReply?.state)
-                        ? _stopDeviceScript
-                        : null,
-                    icon: const Icon(Icons.stop),
-                    label: const Text('停止')),
-              ]),
-            ),
-          if (_error != null) _errorBanner(),
-          Expanded(
-            child: TabBarView(
-                controller: _tabController,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  _workbench(),
-                  _textPreview(),
-                  _deviceControls(),
+        body: LayoutBuilder(builder: (context, bounds) {
+          // With the keyboard up a phone body keeps ~400dp; the notice and
+          // the library would leave the editor two lines.
+          final tight = bounds.maxHeight < 460;
+          final platform = Theme.of(context).platform;
+          final mobile = platform == TargetPlatform.android ||
+              platform == TargetPlatform.iOS;
+          final showNotice =
+              !tight && !_runNoticeSeen && !_runNoticeDismissed;
+          if (showNotice && mobile && _settings != null) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) unawaited(_rememberRunNotice());
+            });
+          }
+          return Column(children: [
+            // Keep the child slot so the TabBarView below is not rebuilt into a
+            // new element (that would drop the editor's focus and its keyboard).
+            showNotice ? _notice() : const SizedBox.shrink(),
+            if (_deviceProgress != null || _deviceError != null)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(children: [
+                  Expanded(
+                      child: Text(_deviceError ??
+                          (_deviceReply?.state == UsbRamState.done
+                              ? '脚本执行完成'
+                              : _deviceProgress!))),
+                  TextButton(
+                      onPressed: _deviceBusy ? null : _refreshDeviceStatus,
+                      child: const Text('查询状态')),
+                  OutlinedButton.icon(
+                      onPressed: !_deviceBusy &&
+                              {
+                                UsbRamState.ready,
+                                UsbRamState.running,
+                                UsbRamState.stopping
+                              }.contains(_deviceReply?.state)
+                          ? _stopDeviceScript
+                          : null,
+                      icon: const Icon(Icons.stop),
+                      label: const Text('停止')),
                 ]),
-          ),
-        ]),
+              ),
+            if (_error != null) _errorBanner(),
+            Expanded(
+              child: TabBarView(
+                  controller: _tabController,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    _workbench(tight: tight),
+                    _deviceControls(),
+                    _aiPanel(),
+                  ]),
+            ),
+          ]);
+        }),
       );
+
+  Future<void> _rememberRunNotice() async {
+    final settings = _settings;
+    if (settings == null || settings.get(_runNoticeSeenKey) == true) return;
+    try {
+      await settings.put(_runNoticeSeenKey, true);
+    } on Exception catch (error) {
+      debugPrint('Unable to persist USB run notice: ${error.runtimeType}');
+    }
+  }
 
   Widget _notice() => Container(
         width: double.infinity,
@@ -431,9 +690,21 @@ class _BadUsbPageState extends State<BadUsbPage>
           color: Theme.of(context).colorScheme.secondaryContainer,
           borderRadius: BorderRadius.circular(12),
         ),
-        child: const Text(
-          '本地脚本可直接运行到 Crabit：自动上传、校验后执行一次。脚本只放设备 RAM，不写 Flash；高级操作见设备 RAM。',
-        ),
+        child: Row(children: [
+          const Expanded(
+            child: Text(
+              '本地脚本可直接运行到 Crabit：确认后上传、校验并执行一次。脚本只放设备 RAM，不写 Flash。',
+            ),
+          ),
+          IconButton(
+            tooltip: '关闭运行提示',
+            onPressed: () {
+              setState(() => _runNoticeDismissed = true);
+              unawaited(_rememberRunNotice());
+            },
+            icon: const Icon(Icons.close),
+          ),
+        ]),
       );
 
   Widget _errorBanner() => MaterialBanner(
@@ -446,7 +717,8 @@ class _BadUsbPageState extends State<BadUsbPage>
         ],
       );
 
-  Widget _workbench() => LayoutBuilder(builder: (context, constraints) {
+  Widget _workbench({required bool tight}) =>
+      LayoutBuilder(builder: (context, constraints) {
         if (constraints.maxWidth >= 900) {
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(flex: 3, child: _editor()),
@@ -454,10 +726,12 @@ class _BadUsbPageState extends State<BadUsbPage>
             SizedBox(width: 340, child: _library()),
           ]);
         }
+        // The editor stays the first child either way so typing keeps focus
+        // when the keyboard resizes the body.
         return Column(children: [
-          Expanded(flex: 3, child: _editor()),
-          const Divider(height: 1),
-          Expanded(flex: 2, child: _library()),
+          Expanded(flex: tight ? 1 : 3, child: _editor()),
+          if (!tight) const Divider(height: 1),
+          if (!tight) Expanded(flex: 2, child: _library()),
         ]);
       });
 
@@ -508,7 +782,8 @@ class _BadUsbPageState extends State<BadUsbPage>
     ValidatedUsbScript? validation;
     String? validationError;
     try {
-      validation = validateUsbScript(draft);
+      validation = validateUsbScript(draft,
+          capability: _deviceClient.keyboardCapability);
     } on UsbScriptValidationException catch (error) {
       validationError = error.message;
     }
@@ -546,6 +821,7 @@ class _BadUsbPageState extends State<BadUsbPage>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('设备状态：${reply?.state.name ?? '未知'}'),
+                Text('键盘能力：${_deviceClient.keyboardCapability == UsbKeyboardCapability.standardV1 ? 'standard-v1' : 'legacy'}'),
                 if (reply != null) ...[
                   Text('脚本 ID：${reply.id}'),
                   Text('RAM：${reply.received}/${reply.length} 字节'),
@@ -624,6 +900,484 @@ class _BadUsbPageState extends State<BadUsbPage>
     );
   }
 
+  Future<void> _generateScript() async {
+    if (_aiBusy || _aiKeyBusy || !_aiKeyLoaded) return;
+    final prompt = _aiPromptController.text.trim();
+    final key = _aiKeyForGeneration;
+    if (prompt.isEmpty) {
+      setState(() => _aiError = '请输入要让 AI 编写或修改的内容。');
+      return;
+    }
+    if (key == null || key.isEmpty) {
+      setState(() => _aiError = _aiKeyReplacing
+          ? '请输入新的 DeepSeek API Key，或取消更换。'
+          : '请输入 DeepSeek API Key。');
+      return;
+    }
+    final cancel = DeepSeekCancelToken();
+    final draft = _aiSandboxController.text;
+    setState(() {
+      _aiBusy = true;
+      _aiError = null;
+      _aiCancel = cancel;
+    });
+    try {
+      if (_gateway is SessionUsbDeviceGateway && _gateway.isProductReady) {
+        await (_gateway as SessionUsbDeviceGateway).discoverKeyboardCapability();
+      }
+      if (!mounted || cancel.cancelled) return;
+      final epoch = _deviceClient.readyEpoch;
+      final revision = _deviceClient.sessionRevision;
+      final capability = _deviceClient.keyboardCapability;
+      final messages = <DeepSeekMessage>[
+        DeepSeekMessage(
+          role: 'system',
+          content: buildScriptSystemPrompt(
+            currentScript: draft,
+            capability: capability,
+          ),
+        ),
+        ..._aiMessages
+            .skip(_aiMessages.length > 12 ? _aiMessages.length - 12 : 0),
+        DeepSeekMessage(role: 'user', content: prompt),
+      ];
+      final reply = await _aiClient.write(
+        model: _aiModelController.text,
+        apiKey: key,
+        messages: messages,
+        cancelToken: cancel,
+      );
+      final script = extractScriptProposal(reply);
+      if (!mounted || cancel.cancelled) return;
+      String? draftNotice;
+      var apply = false;
+      if (script != null) {
+        try {
+          validateUsbScript(script, capability: capability);
+          if (_aiSandboxController.text != draft ||
+              epoch != _deviceClient.readyEpoch ||
+              revision != _deviceClient.sessionRevision ||
+              capability != _deviceClient.keyboardCapability) {
+            draftNotice = '请求期间草稿已改变，建议未更新草稿；请重新请求。';
+          } else {
+            apply = true;
+          }
+        } on UsbScriptValidationException catch (error) {
+          final standaloneGui =
+              RegExp(r'(^|[\r\n])[\t ]*GUI[\t ]*(?=[\r\n]|$)')
+                  .hasMatch(script);
+          draftNotice = standaloneGui
+              ? '建议未更新草稿：不支持单独的 GUI（Win）键；Windows 开始菜单可使用 CTRL ESC，'
+                  '若必须按物理 Win 键则无法实现。已保留之前的 AI 草稿。'
+              : '建议未更新草稿：${error.message}已保留之前的 AI 草稿。';
+        }
+      }
+      final follow = _aiChatPointers.isEmpty &&
+          (!_aiChatScroll.hasClients ||
+              _aiChatScroll.position.maxScrollExtent - _aiChatScroll.offset <=
+                  80);
+      final previousOffset =
+          _aiChatScroll.hasClients ? _aiChatScroll.offset : 0.0;
+      final interaction = _aiScrollInteraction;
+      setState(() {
+        _aiDraftNotice = draftNotice;
+        if (apply) {
+          _aiSandboxController.value = TextEditingValue(
+            text: script!,
+            selection: TextSelection.collapsed(offset: script.length),
+          );
+        }
+        _aiMessages.add(DeepSeekMessage(role: 'user', content: prompt));
+        _aiMessages.add(DeepSeekMessage(role: 'assistant', content: reply));
+        if (_aiPromptController.text.trim() == prompt) {
+          _aiPromptController.clear();
+        }
+      });
+      if (follow) {
+        _followAiChatTail(interaction, previousOffset);
+      }
+    } on Object catch (error) {
+      if (mounted) setState(() => _aiError = '$error');
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (identical(_aiCancel, cancel)) _aiCancel = null;
+          _aiBusy = false;
+        });
+      }
+    }
+  }
+
+  void _followAiChatTail(int interaction, double expectedOffset) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !_aiChatScroll.hasClients ||
+          _aiChatPointers.isNotEmpty ||
+          interaction != _aiScrollInteraction) {
+        return;
+      }
+      final position = _aiChatScroll.position;
+      if ((position.pixels - expectedOffset).abs() > 1 ||
+          position.viewportDimension <= 0 ||
+          position.isScrollingNotifier.value) {
+        return;
+      }
+      if (_aiChatEnd.currentContext != null && position.extentAfter <= 1) {
+        return;
+      }
+      final target = position.maxScrollExtent;
+      _aiChatScroll.jumpTo(target);
+      _followAiChatTail(interaction, target);
+      WidgetsBinding.instance.scheduleFrame();
+    });
+  }
+
+  void _cancelAi() {
+    _aiCancel?.cancel();
+    if (mounted) setState(() => _aiError = '正在停止生成…');
+  }
+
+  void _resetAiConversation() {
+    _aiScrollInteraction++;
+    setState(() {
+      _aiMessages.clear();
+      _aiDraftNotice = null;
+      _aiError = null;
+      _aiPromptController.clear();
+    });
+  }
+
+  Widget _aiKeySection() {
+    if (!_aiKeyLoaded) {
+      return const ListTile(
+        key: ValueKey('usb-ai-key-loading'),
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: SizedBox(
+          width: 18,
+          height: 18,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+        title: Text('读取已保存的 API Key…'),
+      );
+    }
+    if (_aiSavedKey != null && !_aiKeyReplacing) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            key: const ValueKey('usb-ai-key-saved'),
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.lock_outline),
+            title: const Text('DeepSeek API Key 已保存'),
+            subtitle: const Text('来自系统安全存储；不会显示在输入框或写入脚本库。'),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: 8,
+              children: [
+                TextButton(
+                  key: const ValueKey('usb-ai-key-replace'),
+                  onPressed: _aiKeyBusy ? null : _startReplaceAiKey,
+                  child: const Text('更换'),
+                ),
+                TextButton(
+                  key: const ValueKey('usb-ai-key-clear'),
+                  onPressed: _aiKeyBusy ? null : _clearAiKey,
+                  child: const Text('清除'),
+                ),
+              ],
+            ),
+          ),
+          if (_aiKeyError != null) _aiKeyErrorText(),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          key: const ValueKey('usb-ai-key'),
+          controller: _aiKeyController,
+          enabled: !_aiKeyBusy,
+          obscureText: !_aiKeyVisible,
+          enableSuggestions: false,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: 'DeepSeek API Key',
+            helperText: '点击“记住”后保存在系统安全存储；不写入脚本库。',
+            border: const OutlineInputBorder(),
+            suffixIcon: IconButton(
+              tooltip: _aiKeyVisible ? '隐藏密钥' : '显示密钥',
+              onPressed: () => setState(() => _aiKeyVisible = !_aiKeyVisible),
+              icon: Icon(
+                _aiKeyVisible ? Icons.visibility_off : Icons.visibility,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Wrap(
+            spacing: 8,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('usb-ai-key-remember'),
+                onPressed: _aiKeyBusy ? null : _rememberAiKey,
+                icon: const Icon(Icons.lock_outline),
+                label: Text(_aiKeyBusy ? '保存中…' : '记住'),
+              ),
+              if (_aiKeyReplacing)
+                TextButton(
+                  key: const ValueKey('usb-ai-key-cancel-replace'),
+                  onPressed: _aiKeyBusy ? null : _cancelReplaceAiKey,
+                  child: const Text('取消'),
+                ),
+            ],
+          ),
+        ),
+        if (_aiKeyError != null) _aiKeyErrorText(),
+      ],
+    );
+  }
+
+  Widget _aiKeyErrorText() => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          _aiKeyError!,
+          key: const ValueKey('usb-ai-key-error'),
+          style: TextStyle(color: Theme.of(context).colorScheme.error),
+        ),
+      );
+
+  Widget _aiPanel() => LayoutBuilder(builder: (context, bounds) {
+        final wide = bounds.maxWidth >= 850;
+        final compactDraft = bounds.maxHeight < 400 &&
+            (wide ? _aiSandboxFocus.hasFocus : _aiShowDraft);
+        return Column(children: [
+          if (!compactDraft)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              child: Row(children: [
+                Text('AI 编写', style: Theme.of(context).textTheme.titleMedium),
+                const Spacer(),
+                TextButton.icon(
+                  key: const ValueKey('usb-ai-settings-toggle'),
+                  onPressed: () =>
+                      setState(() => _aiSettingsOpen = !_aiSettingsOpen),
+                  icon: const Icon(Icons.tune),
+                  label: Text(_aiSettingsOpen ? '收起设置' : '模型与密钥'),
+                ),
+                IconButton(
+                  tooltip: '清空对话',
+                  onPressed: _aiBusy ? null : _resetAiConversation,
+                  icon: const Icon(Icons.refresh),
+                ),
+              ]),
+            ),
+          if (!compactDraft && !_aiSettingsOpen && _aiKeyError != null)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: _aiKeyErrorText(),
+            ),
+          if (!compactDraft && _aiSettingsOpen)
+            SizedBox(
+              height: (bounds.maxHeight - (wide ? 150 : 200))
+                  .clamp(0.0, bounds.maxHeight * 0.35),
+              child: ListView(
+                key: const ValueKey('usb-ai-settings'),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                children: [
+                  TextField(
+                    key: const ValueKey('usb-ai-model'),
+                    controller: _aiModelController,
+                    maxLength: 64,
+                    decoration: InputDecoration(
+                      labelText: '模型',
+                      helperText: '可选 ${deepSeekModels.join(" / ")}。',
+                    ),
+                  ),
+                  _aiKeySection(),
+                  const Text('停止生成只取消本机等待，不撤销服务端已经处理的请求。'),
+                ],
+              ),
+            ),
+          if (!wide)
+            SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: false, label: Text('对话')),
+                ButtonSegment(value: true, label: Text('草稿')),
+              ],
+              selected: {_aiShowDraft},
+              onSelectionChanged: (value) =>
+                  setState(() => _aiShowDraft = value.single),
+            ),
+          Expanded(
+            child: wide
+                ? Row(children: [
+                    Expanded(child: _aiConversation()),
+                    const VerticalDivider(width: 1),
+                    Expanded(child: _aiSandbox(compact: compactDraft)),
+                  ])
+                : IndexedStack(index: _aiShowDraft ? 1 : 0, children: [
+                    _aiConversation(),
+                    _aiSandbox(compact: compactDraft),
+                  ]),
+          ),
+          if (!compactDraft || _aiPromptFocus.hasFocus) _aiComposer(),
+        ]);
+      });
+
+  Widget _aiConversation() => Listener(
+        onPointerDown: (event) {
+          _aiChatPointers.add(event.pointer);
+          _aiScrollInteraction++;
+        },
+        onPointerUp: (event) => _aiChatPointers.remove(event.pointer),
+        onPointerCancel: (event) => _aiChatPointers.remove(event.pointer),
+        onPointerSignal: (_) => _aiScrollInteraction++,
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: (notification) {
+            if (notification.direction != ScrollDirection.idle) {
+              _aiScrollInteraction++;
+            }
+            return false;
+          },
+          child: ListView.builder(
+            key: const ValueKey('usb-ai-history'),
+            controller: _aiChatScroll,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            itemCount: _aiMessages.length + 1,
+            itemBuilder: (context, index) {
+              if (index == _aiMessages.length) {
+                return SizedBox(
+                  key: _aiChatEnd,
+                  height: 1,
+                  child: const SizedBox(key: ValueKey('usb-ai-history-end')),
+                );
+              }
+              final message = _aiMessages[index];
+              final proposal = message.role == 'assistant'
+                  ? findScriptProposal(message.content)
+                  : null;
+              final explanation = proposal == null
+                  ? message.content
+                  : scriptProposalExplanation(message.content, proposal);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(message.role == 'user' ? '你' : 'AI',
+                        style: Theme.of(context).textTheme.labelLarge),
+                    const SizedBox(height: 4),
+                    if (explanation.isNotEmpty) SelectableText(explanation),
+                    if (index == _aiMessages.length - 1 &&
+                        _aiDraftNotice != null)
+                      Text(_aiDraftNotice!),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+  Widget _aiComposer() => Container(
+        key: const ValueKey('usb-ai-composer'),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+        decoration: BoxDecoration(
+          border:
+              Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (_aiError != null)
+            Text(_aiError!,
+                key: const ValueKey('usb-ai-error'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('usb-ai-prompt'),
+                controller: _aiPromptController,
+                focusNode: _aiPromptFocus,
+                minLines: 1,
+                maxLines: 3,
+                maxLength: 2000,
+                decoration: const InputDecoration(
+                  hintText: '输入问题或草稿修改建议…',
+                  counterText: '',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              key: const ValueKey('usb-ai-generate'),
+              onPressed: _aiBusy || _aiKeyBusy || !_aiKeyLoaded
+                  ? null
+                  : _generateScript,
+              icon: const Icon(Icons.send),
+              label: Text(_aiBusy ? '生成中…' : '发送'),
+            ),
+            if (_aiBusy)
+              IconButton(
+                key: const ValueKey('usb-ai-cancel'),
+                tooltip: '停止生成',
+                onPressed: _cancelAi,
+                icon: const Icon(Icons.stop),
+              ),
+          ]),
+        ]),
+      );
+
+  Widget _aiSandbox({required bool compact}) => Padding(
+        key: const ValueKey('usb-ai-sandbox-pane'),
+        padding: EdgeInsets.all(compact ? 4 : 12),
+        child:
+            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Expanded(
+            child: TextField(
+              key: const ValueKey('usb-ai-sandbox'),
+              controller: _aiSandboxController,
+              focusNode: _aiSandboxFocus,
+              expands: true,
+              maxLines: null,
+              textAlignVertical: TextAlignVertical.top,
+              style: const TextStyle(fontFamily: 'monospace'),
+              decoration: const InputDecoration(
+                hintText: '在此编辑 AI 草稿…',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ),
+          SizedBox(height: compact ? 2 : 8),
+          Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton(
+                  key: const ValueKey('usb-ai-save-copy'),
+                  onPressed: _saving || _aiSandboxController.text.trim().isEmpty
+                      ? null
+                      : () =>
+                          _saveDraftBody(_aiSandboxController.text, copy: true),
+                  child: const Text('保存'),
+                ),
+                FilledButton(
+                  key: const ValueKey('usb-ai-import'),
+                  onPressed: _aiSandboxController.text.trim().isEmpty
+                      ? null
+                      : _importAiDraft,
+                  child: const Text('应用到工作台'),
+                ),
+              ]),
+        ]),
+      );
+
   Widget _library() {
     if (_loading) return const Center(child: CircularProgressIndicator());
     final items = [..._examples, ..._scripts];
@@ -692,40 +1446,4 @@ class _BadUsbPageState extends State<BadUsbPage>
       ],
     );
   }
-
-  Widget _textPreview() => Padding(
-        padding: const EdgeInsets.all(16),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('固定文本组合预览', style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          const Text('此处只在本机组合文本，不会发送键盘报告。需要让手表执行时，请使用脚本工作台。'),
-          const SizedBox(height: 16),
-          TextField(
-            controller: _liveBufferController,
-            minLines: 2,
-            maxLines: 4,
-            decoration: const InputDecoration(
-                labelText: '本地文本草稿', border: OutlineInputBorder()),
-          ),
-          const SizedBox(height: 16),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            for (final char in '1234567890QWERTYUIOPASDFGHJKLZXCVBNM'.split(''))
-              OutlinedButton(
-                onPressed: () => _liveBufferController.text += char,
-                child: Text(char),
-              ),
-            OutlinedButton(
-                onPressed: () => _liveBufferController.text += ' ',
-                child: const Text('空格')),
-            OutlinedButton(
-                onPressed: () => _liveBufferController.text += '\n',
-                child: const Text('换行')),
-            TextButton.icon(
-                onPressed: () => _liveBufferController.clear(),
-                icon: const Icon(Icons.clear),
-                label: const Text('清空')),
-          ]),
-        ]),
-      );
 }

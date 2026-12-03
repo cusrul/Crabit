@@ -1,11 +1,26 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:crabit_watch_app/core/scripts/usb_script.dart';
 import 'package:crabit_watch_app/core/scripts/usb_script_repository.dart';
 import 'package:crabit_watch_app/presentation/pages/tools/badusb_page.dart';
+
+class _MemorySettings extends Fake implements Box<dynamic> {
+  final _values = <dynamic, dynamic>{};
+
+  @override
+  dynamic get(dynamic key, {dynamic defaultValue}) =>
+      _values[key] ?? defaultValue;
+
+  @override
+  Future<void> put(dynamic key, dynamic value) async {
+    _values[key] = value;
+  }
+}
 
 void main() {
   group('HiveUsbScriptRepository', () {
@@ -32,19 +47,105 @@ void main() {
           UsbScript(id: 'one', title: 'Manual sample', body: 'STRING hello');
       await repository.save(script);
       final reopened = HiveUsbScriptRepository(box);
-      expect(await reopened.load(), [script]);
+      final saved = (await reopened.load()).single;
+      expect(saved.id, script.id);
+      expect(saved.title, script.title);
+      expect(saved.body, script.body);
+      expect(saved.revision, 1);
+      expect(saved.updatedAt, greaterThan(0));
       await reopened.delete(script.id);
       expect(await repository.load(), isEmpty);
     });
 
-    test('replacing an id updates instead of duplicating', () async {
+    test('replacing an id updates and keeps the previous version', () async {
       await repository
           .save(const UsbScript(id: 'one', title: 'old', body: 'GUI r'));
       await repository
           .save(const UsbScript(id: 'one', title: 'new', body: 'GUI l'));
-      expect(await repository.load(), [
-        const UsbScript(id: 'one', title: 'new', body: 'GUI l'),
-      ]);
+      final saved = (await repository.load()).single;
+      expect(saved.id, 'one');
+      expect(saved.title, 'new');
+      expect(saved.body, 'GUI l');
+      expect(saved.revision, 2);
+      expect(saved.previousTitle, 'old');
+      expect(saved.previousBody, 'GUI r');
+    });
+
+    test('saving identical content does not create a new revision', () async {
+      await repository
+          .save(const UsbScript(id: 'one', title: 'same', body: 'UP'));
+      await repository
+          .save(const UsbScript(id: 'one', title: 'same', body: 'UP'));
+      final saved = (await repository.load()).single;
+      expect(saved.revision, 1);
+      expect(saved.previousBody, isNull);
+    });
+
+    test('remote apply and its receipt are durable and replay-safe', () async {
+      final body = 'STRING one';
+      const taskId = 'tttttttttttttttttttttttttttttttt';
+      const scriptId = 'rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr';
+      final digest = sha256.convert(utf8.encode(body)).toString();
+      final first = await repository.applyRemote(UsbScriptRemoteEdit(
+        taskId: taskId,
+        mode: 'add',
+        scriptId: scriptId,
+        title: '远端新增',
+        body: body,
+        bodySha256: digest,
+      ));
+      expect(first.status, UsbScriptRemoteStatus.applied);
+      expect(first.revision, 1);
+
+      await repository.save(UsbScript(
+        id: scriptId,
+        title: '本地再改',
+        body: 'UP',
+      ));
+      final reopened = HiveUsbScriptRepository(box);
+      final replay = await reopened.applyRemote(UsbScriptRemoteEdit(
+        taskId: taskId,
+        mode: 'add',
+        scriptId: scriptId,
+        title: '远端新增',
+        body: body,
+        bodySha256: digest,
+      ));
+      expect(replay.status, UsbScriptRemoteStatus.replayed);
+      expect(replay.revision, 1);
+      final saved = (await reopened.load()).single;
+      expect(saved.title, '本地再改');
+      expect(saved.body, 'UP');
+      expect(saved.revision, 2);
+    });
+
+    test('a modify edit is rejected when the local base changed', () async {
+      const scriptId = 'ssssssssssssssssssssssssssssssss';
+      await repository.save(UsbScript(
+        id: scriptId,
+        title: 'base',
+        body: 'STRING base',
+      ));
+      await repository.save(UsbScript(
+        id: scriptId,
+        title: '本地改',
+        body: 'STRING local',
+      ));
+      final result = await repository.applyRemote(UsbScriptRemoteEdit(
+        taskId: 'uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu',
+        mode: 'modify',
+        scriptId: scriptId,
+        title: 'AI 改',
+        body: 'STRING ai',
+        bodySha256: sha256.convert(utf8.encode('STRING ai')).toString(),
+        baseRevision: 1,
+        baseSha256: sha256.convert(utf8.encode('STRING base')).toString(),
+      ));
+      expect(result.status, UsbScriptRemoteStatus.conflict);
+      final saved = (await repository.load()).single;
+      expect(saved.title, '本地改');
+      expect(saved.body, 'STRING local');
+      expect(saved.revision, 2);
     });
 
     test('concurrent mutations across repository instances do not lose updates',
@@ -60,10 +161,12 @@ void main() {
         repository.delete('remove'),
       ]);
 
-      expect(await repository.load(), [
-        const UsbScript(id: 'one', title: 'One', body: 'STRING one'),
-        const UsbScript(id: 'two', title: 'Two', body: 'STRING two'),
-      ]);
+      expect(
+        (await repository.load())
+            .map((item) => '${item.id}:${item.title}')
+            .toList(),
+        ['one:One', 'two:Two'],
+      );
     });
   });
 
@@ -95,6 +198,57 @@ void main() {
             .controller!
             .text,
         'STRING hello');
+  });
+
+  testWidgets('mobile run notice stays hidden after the first visit',
+      (tester) async {
+    final box = _MemorySettings();
+    final repository = _MemoryRepository([]);
+    Widget page() => MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.android),
+          home: BadUsbPage(repository: repository, settings: box),
+        );
+    final notice = find.textContaining('本地脚本可直接运行到 Crabit');
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(notice, findsOneWidget);
+    await tester.tap(find.byTooltip('关闭运行提示'));
+    await tester.pumpAndSettle();
+    expect(notice, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(notice, findsNothing);
+    expect(find.text('运行到 Crabit'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Windows run notice stays hidden after closing it',
+      (tester) async {
+    final settings = _MemorySettings();
+    final repository = _MemoryRepository([]);
+    Widget page() => MaterialApp(
+          theme: ThemeData(platform: TargetPlatform.windows),
+          home: BadUsbPage(repository: repository, settings: settings),
+        );
+    final close = find.byTooltip('关闭运行提示');
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(close, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(close, findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    expect(find.text('运行到 Crabit'), findsOneWidget);
   });
 
   testWidgets(
@@ -207,6 +361,36 @@ void main() {
             .text,
         'GUI r');
   });
+
+  testWidgets('a phone keyboard hands the whole workbench to the editor',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 780);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Widget app({required double keyboard}) => MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(
+                size: const Size(390, 780),
+                viewInsets: EdgeInsets.only(bottom: keyboard)),
+            child: BadUsbPage(repository: _MemoryRepository([])),
+          ),
+        );
+
+    await tester.pumpWidget(app(keyboard: 0));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('usb-script-library')), findsOneWidget);
+
+    // A phone keyboard leaves the body ~340dp: the library would squeeze the
+    // editor to two lines, so typing keeps only the editor.
+    await tester.pumpWidget(app(keyboard: 320));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('usb-script-library')), findsNothing);
+    expect(find.byKey(const ValueKey('usb-script-editor')), findsOneWidget);
+    expect(find.textContaining('本地脚本可直接运行到 Crabit'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 void _wide(WidgetTester tester) {
@@ -252,4 +436,10 @@ class _MemoryRepository implements UsbScriptRepository {
   @override
   Future<void> delete(String id) async =>
       scripts.removeWhere((item) => item.id == id);
+
+  @override
+  Future<UsbScriptRemoteResult> applyRemote(UsbScriptRemoteEdit edit) async {
+    throw UnimplementedError(
+        'remote edits are covered by HiveUsbScriptRepository tests');
+  }
 }

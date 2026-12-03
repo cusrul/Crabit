@@ -65,6 +65,28 @@ flutter build windows --release
 分发程序时需要整个Release目录中的DLL和data资源，不能只复制exe。
 Flutter会重生成本机平台插件注册文件；本次没有升级pubspec.lock中的依赖。
 
+### Android 与离线回归
+
+使用同一套 [Flutter SDK](https://docs.flutter.dev/install) 和锁定依赖。
+通过 [Android Studio SDK Manager](https://developer.android.com/studio)
+安装 Android SDK（platform 36、build-tools 36.1.0），并准备 JDK 17。
+在 `apps/mobile` 运行：
+
+```powershell
+flutter pub get --enforce-lockfile
+flutter test test/app_update_service_test.dart test/app_update_page_test.dart test/workshop_public_firmware_test.dart test/workshop_public_firmware_write_test.dart
+flutter build apk --release --no-pub
+```
+
+默认 APK 不需要 RAM loader 或发布者公钥。测试使用本地夹具，不连接设备。
+启用实际的固件验签时，必须通过已核验的发布者渠道获取 P-256 DER 公钥，再将
+`CRABIT_PUBLIC_FIRMWARE_KEY` 指向该文件；下载目录、GitHub 仓库和历史缓存都不建立信任。
+需要打包 RAM loader 时，将 `CRABIT_BW16_LOADER` 指向 AmebaD
+`ameba_d_tools` 1.1.3 提供的 `imgtool_flashloader_amebad.bin`；
+Gradle 会核对长度和 SHA-256，若不匹配应停止并检查工具来源。
+自更新源由 `--dart-define=CRABIT_APP_UPDATE_URL=<HTTPS 清单地址>` 显式指定；
+不指定就不启用。构建成功不表示完成正式签名或已经安装到手机。
+
 ## 3. STM32
 
 将arm-none-eabi-gcc/g++、CMake和Ninja放进当前终端PATH：
@@ -78,6 +100,12 @@ cmake --build --preset MinSizeRel --parallel 2
 ELF在 `firmware/stm32/build/MinSizeRel/crabit_st.elf`。
 实际板卡是256KiB Flash器件，文件名保留历史命名，不能据此改小链接区。
 本节只构建，不烧录，不改变电源、USB、STOP2或OLED流程。
+
+在仓库根目录可运行 STM32 状态快照格式化回归：
+
+```powershell
+python -m unittest discover -s tools/tests -p test_stm32_diag_snapshot_service.py
+```
 
 ## 4. BW16：必须先配置自己的验证码
 
@@ -107,6 +135,19 @@ SDK内部状态可变，BW16构建必须串行，不要同时让IDE编译。
 Arduino IDE用户另运行 `tools/package-nanoui-arduino.ps1` 生成NanoUI ZIP并安装，
 同时安装仓库的 `libraries/BW16_BLE_Spam`。打包后的NanoUI内包含GPL许可文本。
 完整烧录注意事项见[构建与烧录](guide/build-and-flash.md)。
+
+## 5. 工坊开发与预览
+
+Windows 宿主预览需要 Python、CMake、Ninja 和兼容的 GNU C++ 编译器。
+先构建并运行仓库自带的 `timer` 示例，不连接手表：
+
+```powershell
+python tools/crabit_sdk.py validate sdk/examples/timer
+python tools/crabit_sdk.py preview sdk/examples/timer --headless build/timer.bmp
+```
+
+工坊使用的 Linux 构建镜像、外部 SDK 来源和示例构建方法见
+[工坊构建容器](../sdk/container/README.md)。镜像构建、预览和候选包是不同的验收项。
 
 ## 本次检查结果（2026-10-27）
 

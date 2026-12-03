@@ -10,7 +10,45 @@ import 'package:crabit_watch_app/presentation/pages/tools/badusb_page.dart';
 import 'package:crabit_watch_app/core/scripts/usb_script.dart';
 import 'package:crabit_watch_app/core/scripts/usb_script_repository.dart';
 
+import 'support/memory_deepseek_key_store.dart';
+
 void main() {
+  test('standard vocabulary is opt-in and rejects malformed chords', () {
+    for (final source in ['GUI', 'WIN', 'F12', 'CTRL ALT x', 'KP_ENTER']) {
+      expect(() => validateUsbScript(source),
+          throwsA(isA<UsbScriptValidationException>()));
+      expect(
+          validateUsbScript(source,
+                  capability: UsbKeyboardCapability.standardV1)
+              .actions,
+          1);
+    }
+    for (final source in ['WIN GUI', 'CTRL++x', 'F13', 'x y']) {
+      expect(
+          () => validateUsbScript(source,
+              capability: UsbKeyboardCapability.standardV1),
+          throwsA(isA<UsbScriptValidationException>()));
+    }
+  });
+
+  test('reconnection invalidates ready script and interrupts upload', () async {
+    final gateway = _SessionGateway();
+    final client = UsbDeviceClient(gateway: gateway, idGenerator: () => '12345678');
+    final uploaded = await client.upload('F1');
+    expect(client.canRun(uploaded.id), isTrue);
+    gateway.epoch++;
+    expect(client.canRun(uploaded.id), isFalse);
+    await expectLater(client.run(uploaded.id), throwsStateError);
+
+    final changing = _SessionGateway();
+    changing.beforeChange = (command) {
+      if (command.startsWith('begin:')) changing.epoch++;
+    };
+    final other = UsbDeviceClient(gateway: changing, idGenerator: () => '12345679');
+    await expectLater(other.upload('F1'), throwsStateError);
+    expect(changing.commands.where((c) => c.startsWith('chunk:')), isEmpty);
+  });
+
   group('validateUsbScript', () {
     test('accepts supported ASCII actions and counts limits', () {
       final script = validateUsbScript(
@@ -82,11 +120,11 @@ void main() {
     });
 
     test('accepts canonical uppercase and lowercase modifier chords', () {
-      final script = validateUsbScript('CTRL A\nGUI r');
+      final script = validateUsbScript('CTRL A\nGUI r\nCTRL ESC');
 
-      expect(script.bytes, 'CTRL A\nGUI r'.codeUnits);
-      expect(script.actions, 2);
-      expect(script.totalDurationMs, 2 * usbScriptKeyRuntimeMs);
+      expect(script.bytes, 'CTRL A\nGUI r\nCTRL ESC'.codeUnits);
+      expect(script.actions, 3);
+      expect(script.totalDurationMs, 3 * usbScriptKeyRuntimeMs);
     });
   });
 
@@ -322,7 +360,9 @@ void main() {
       final gateway = _FakeGateway(failOnCommand: failure);
       await tester.pumpWidget(MaterialApp(
           home: BadUsbPage(
-              repository: _MemoryUsbRepository(), gateway: gateway)));
+              repository: _MemoryUsbRepository(),
+              gateway: gateway,
+              aiKeyStore: MemoryDeepSeekKeyStore())));
       await tester.pumpAndSettle();
       await tester.tap(find.text('本地脚本'));
       await tester.pumpAndSettle();
@@ -353,8 +393,10 @@ void main() {
       (tester) async {
     final gateway = _FakeGateway()..usbConnected = false;
     await tester.pumpWidget(MaterialApp(
-        home:
-            BadUsbPage(repository: _MemoryUsbRepository(), gateway: gateway)));
+        home: BadUsbPage(
+            repository: _MemoryUsbRepository(),
+            gateway: gateway,
+            aiKeyStore: MemoryDeepSeekKeyStore())));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('usb-script-editor')), 'ENTER');
@@ -370,8 +412,10 @@ void main() {
   testWidgets('one-click cancellation sends nothing', (tester) async {
     final gateway = _FakeGateway();
     await tester.pumpWidget(MaterialApp(
-        home:
-            BadUsbPage(repository: _MemoryUsbRepository(), gateway: gateway)));
+        home: BadUsbPage(
+            repository: _MemoryUsbRepository(),
+            gateway: gateway,
+            aiKeyStore: MemoryDeepSeekKeyStore())));
     await tester.pumpAndSettle();
     await tester.enterText(
         find.byKey(const ValueKey('usb-script-editor')), 'ENTER');
@@ -388,7 +432,11 @@ void main() {
     final gateway = _FakeGateway(ready: false);
     final repository = _MemoryUsbRepository();
     await tester.pumpWidget(MaterialApp(
-      home: BadUsbPage(repository: repository, gateway: gateway),
+      home: BadUsbPage(
+        repository: repository,
+        gateway: gateway,
+        aiKeyStore: MemoryDeepSeekKeyStore(),
+      ),
     ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设备 RAM'));
@@ -415,7 +463,10 @@ void main() {
         valueListenable: visible,
         builder: (context, enabled, child) =>
             TickerMode(enabled: enabled, child: child!),
-        child: BadUsbPage(repository: _MemoryUsbRepository(), gateway: gateway),
+        child: BadUsbPage(
+            repository: _MemoryUsbRepository(),
+            gateway: gateway,
+            aiKeyStore: MemoryDeepSeekKeyStore()),
       ),
     ));
     await tester.pumpAndSettle();
@@ -442,6 +493,7 @@ void main() {
       home: BadUsbPage(
         repository: _MemoryUsbRepository(),
         gateway: gateway,
+        aiKeyStore: MemoryDeepSeekKeyStore(),
       ),
     ));
     await tester.pumpAndSettle();
@@ -579,6 +631,26 @@ class _FakeGateway implements UsbDeviceGateway {
   }
 }
 
+class _SessionGateway extends _FakeGateway implements SessionUsbDeviceGateway {
+  int epoch = 1;
+  void Function(String)? beforeChange;
+  @override
+  int? get readyEpoch => epoch;
+  @override
+  int get sessionRevision => epoch;
+  @override
+  UsbKeyboardCapability get keyboardCapability => UsbKeyboardCapability.standardV1;
+  @override
+  Future<UsbKeyboardCapability> discoverKeyboardCapability() async =>
+      keyboardCapability;
+  @override
+  Future<UsbDeviceReply> request(String command) async {
+    final reply = await super.request(command);
+    beforeChange?.call(command);
+    return reply;
+  }
+}
+
 class _MemoryUsbRepository implements UsbScriptRepository {
   @override
   Future<void> delete(String id) async {}
@@ -588,4 +660,10 @@ class _MemoryUsbRepository implements UsbScriptRepository {
 
   @override
   Future<void> save(UsbScript script) async {}
+
+  @override
+  Future<UsbScriptRemoteResult> applyRemote(UsbScriptRemoteEdit edit) async {
+    throw UnimplementedError(
+        'remote edits are covered by HiveUsbScriptRepository tests');
+  }
 }

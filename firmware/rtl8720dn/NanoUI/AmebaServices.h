@@ -17,7 +17,7 @@
 extern volatile BW16Mode current_mode;
 extern volatile bool is_display_active;
 extern void releaseOledBus();
-extern bool start_ui_mode();
+extern bool start_ui_mode(uint16_t request_id);
 
 class AmebaServices {
 private:
@@ -115,7 +115,7 @@ private:
                 return;
             }
             current_mode = MODE_UI;
-            const bool ready = start_ui_mode();
+            const bool ready = start_ui_mode(request_id);
             // Only a non-zero request id is answered; request_id == 0 is the
             // unchanged legacy path used by older STM32 firmware.
             if (request_id)

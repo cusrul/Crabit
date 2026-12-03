@@ -8,6 +8,9 @@ abstract interface class PreferencesGateway implements Listenable {
   bool get ready;
   Future<PreferencesReply> read();
   Future<PreferencesReply> apply(Map<String, int> patch);
+
+  /// Watch-originated saved snapshots (request id 0).
+  Stream<PreferencesReply> get watchChanges;
 }
 
 class BlePreferencesGateway extends ChangeNotifier
@@ -32,6 +35,19 @@ class BlePreferencesGateway extends ChangeNotifier
   @override
   Future<PreferencesReply> apply(Map<String, int> patch) =>
       _request(preferencesSetTopic, encodePreferencesPatch(patch));
+
+  @override
+  Stream<PreferencesReply> get watchChanges async* {
+    await for (final event in _ble.watchEvents) {
+      if (event.topic != preferencesReadTopic) continue;
+      try {
+        yield PreferencesReply.parse(event.value);
+      } on FormatException {
+        // Unknown future fields are tolerated by the parser; a malformed frame
+        // is ignored without breaking the stream.
+      }
+    }
+  }
 
   Future<PreferencesReply> _request(String topic, String value) async {
     if (!ready) throw StateError('Preferences offline');

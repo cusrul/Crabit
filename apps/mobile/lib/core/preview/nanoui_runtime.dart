@@ -2,8 +2,6 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
-import '../weather/weather_service.dart';
-
 /// Host port boundary. Every method is called on the owning Dart isolate.
 abstract interface class NanoUiRuntime {
   void step(int milliseconds);
@@ -13,14 +11,7 @@ abstract interface class NanoUiRuntime {
   void dispose();
 }
 
-/// Optional simulator data ABI; kept separate so existing runtime fakes and
-/// alternate ports do not need to implement host-only preview inputs.
-abstract interface class LiveNanoUiRuntime {
-  bool setLocalClock(DateTime localTime);
-  bool setWeather(WeatherDay? day, DateTime? fetchedAt);
-}
-
-class NativeNanoUiRuntime implements NanoUiRuntime, LiveNanoUiRuntime {
+class NativeNanoUiRuntime implements NanoUiRuntime {
   NativeNanoUiRuntime._(DynamicLibrary library) {
     _start = library
         .lookupFunction<Int32 Function(), int Function()>('crabit_sim_start');
@@ -34,26 +25,19 @@ class NativeNanoUiRuntime implements NanoUiRuntime, LiveNanoUiRuntime {
         Pointer<Uint8> Function()>('crabit_sim_frame');
     _generation = library.lookupFunction<Uint32 Function(), int Function()>(
         'crabit_sim_generation');
-    _setClock =
-        library.lookupFunction<Int32 Function(Uint32), int Function(int)>(
-            'crabit_sim_set_clock');
-    _setWeather = library.lookupFunction<
-        Int32 Function(Uint32, Int32, Int32, Int32, Int32, Uint32),
-        int Function(int, int, int, int, int, int)>('crabit_sim_set_weather');
-    _showClock = library.lookupFunction<Int32 Function(), int Function()>(
-        'crabit_sim_show_clock');
     if (_start() != 0) throw StateError('NanoUI 初始化失败');
     _active = true;
-    if (_showClock() != 0) {
-      _stop();
-      _active = false;
-      throw StateError('NanoUI 时钟预览启动失败');
-    }
   }
 
   factory NativeNanoUiRuntime.open() {
+    if (Platform.isAndroid) {
+      // Packaged by the app's CMake module from apps/mobile/native/nanoui_sim.
+      if (_active) throw StateError('NanoUI 预览已经打开');
+      return NativeNanoUiRuntime._(
+          DynamicLibrary.open('libcrabit_nanoui_sim.so'));
+    }
     if (!Platform.isWindows) {
-      throw UnsupportedError('这版 NanoUI 试用先支持 Windows');
+      throw UnsupportedError('这版 NanoUI 试用先支持 Windows 和 Android');
     }
     if (_active) throw StateError('NanoUI 预览已经打开');
     final directory = File(Platform.resolvedExecutable).parent.path;
@@ -69,35 +53,6 @@ class NativeNanoUiRuntime implements NanoUiRuntime, LiveNanoUiRuntime {
   late final void Function(int, int, int) _button;
   late final Pointer<Uint8> Function() _frame;
   late final int Function() _generation;
-  late final int Function(int) _setClock;
-  late final int Function(int, int, int, int, int, int) _setWeather;
-  late final int Function() _showClock;
-
-  @override
-  bool setLocalClock(DateTime localTime) {
-    if (_disposed) return false;
-    final localEpoch = localTime.toUtc().millisecondsSinceEpoch ~/ 1000 +
-        localTime.timeZoneOffset.inSeconds;
-    return _setClock(localEpoch & 0xffffffff) == 0;
-  }
-
-  @override
-  bool setWeather(WeatherDay? day, DateTime? fetchedAt) {
-    if (_disposed) return false;
-    if (day == null || fetchedAt == null) {
-      return _setWeather(0, 0, 0, 0, 0, 0) == 0;
-    }
-    final date = day.date;
-    final ymd = date.year * 10000 + date.month * 100 + date.day;
-    return _setWeather(
-            ymd,
-            day.code,
-            day.lowTenths,
-            day.highTenths,
-            day.rainProbability,
-            fetchedAt.toUtc().millisecondsSinceEpoch ~/ 1000) ==
-        0;
-  }
 
   @override
   void step(int milliseconds) {

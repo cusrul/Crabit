@@ -25,6 +25,8 @@ CrabitWeather::Day phoneCached[CrabitWeather::MaxDays], phonePending[CrabitWeath
 unsigned phoneCachedCount = 0, phoneReceived = 0;
 uint32_t phoneUpdated = 0, phoneStarted = 0, phoneEpoch = 0;
 int16_t phoneUpdatedOffset = 0;
+int16_t rtcOffset = 0;
+bool rtcOffsetKnown = false;
 uint32_t phoneToken = 0;
 bool phoneActive = false, phoneHasTime = false, phoneClock = false;
 char phoneStage[20] = "READY";
@@ -63,6 +65,11 @@ bool applyTime(const char* value, int16_t offset, bool updateLegacy) {
     t.Hours = c.hour; t.Minutes = c.minute; t.Seconds = c.second;
     t.DayLightSaving = RTC_DAYLIGHTSAVING_NONE; t.StoreOperation = RTC_STOREOPERATION_RESET;
     d.Year = c.year % 100; d.Month = c.month; d.Date = c.day; d.WeekDay = c.weekday;
+    // A partial write may leave the calendar in an unknown time zone.
+    rtcOffsetKnown = false;
+    // The backup domain must be writable for RTC_TR/RTC_DR; clearing only the
+    // HAL write protection is not enough. Boot normally leaves it enabled.
+    HAL_PWR_EnableBkUpAccess();
     const auto timeResult = HAL_RTC_SetTime(&hrtc, &t, RTC_FORMAT_BIN);
     const auto dateResult = timeResult == HAL_OK ? HAL_RTC_SetDate(&hrtc, &d, RTC_FORMAT_BIN) : HAL_ERROR;
     USB_LOG("[NET] id=%u rtc_time=%d rtc_date=%d local=%04u-%02u-%02u %02u:%02u:%02u\r\n",
@@ -90,6 +97,8 @@ bool applyTime(const char* value, int16_t offset, bool updateLegacy) {
                 return rejected(6);
         }
     }
+    rtcOffset = offset;
+    rtcOffsetKnown = true;
     CompanionTrace::record(CompanionTrace::TimeReadback, sid,
                           (2000u+readDate.Year)*10000 + uint32_t(readDate.Month)*100 + readDate.Date,
                           uint32_t(readTime.Hours)*10000 + uint32_t(readTime.Minutes)*100 + readTime.Seconds);
@@ -203,6 +212,11 @@ const CrabitWeather::Day& day(unsigned index) { return cached[index < cachedCoun
 unsigned phoneCount() { return phoneCachedCount; }
 const CrabitWeather::Day& phoneDay(unsigned index) { return phoneCached[index < phoneCachedCount ? index : 0]; }
 uint32_t lastUpdated() { return phoneUpdated; }
+bool rtcOffsetMinutes(int16_t& offset) {
+    if (!rtcOffsetKnown) return false;
+    offset = rtcOffset;
+    return true;
+}
 int16_t lastUpdatedOffset() { return phoneUpdatedOffset; }
 bool phoneClockValid() { return phoneClock; }
 const char* phoneLabel() {

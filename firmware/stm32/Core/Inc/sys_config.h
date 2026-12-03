@@ -8,7 +8,6 @@
 #include "../../../shared/settings_contract.h"
 #include "../../../shared/watch_face.h"
 #include "../../../shared/product_preferences.h"
-#include "bw16_voltage_config.h"
 #include <stddef.h>
 #include <math.h>
 
@@ -95,11 +94,6 @@ public:
         FlashStore::read(CONFIG_FLASH_ADDR + sizeof(SystemConfig), &trailer, sizeof(trailer));
         // A missing/corrupt legacy base cannot make an orphan trailer trusted.
         CrabitPreferences::load(base_valid ? trailer : CrabitPreferences::Record{});
-        Crabit::Bw16Voltage::Record voltage{};
-        FlashStore::read(CONFIG_FLASH_ADDR + sizeof(SystemConfig) + sizeof(CrabitPreferences::Record),
-                         &voltage, sizeof(voltage));
-        // Erased/legacy/truncated/corrupt records fall back to 3.0 V.
-        Crabit::Bw16Voltage::load(base_valid ? voltage : Crabit::Bw16Voltage::Record{});
     }
 
     static SaveResult save() {
@@ -116,12 +110,6 @@ public:
         const auto preferences = CrabitPreferences::sealed();
         if (tx.program(CONFIG_FLASH_ADDR + sizeof(SystemConfig), &preferences,
                        sizeof(preferences)) != FlashStore::Result::Ok)
-            return SaveResult::ProgramFailed;
-        // The target voltage trailer never touches the PMU; the boot helper
-        // consumes it on the next normal BW16 start.
-        const auto voltage = Crabit::Bw16Voltage::sealed();
-        if (tx.program(CONFIG_FLASH_ADDR + sizeof(SystemConfig) + sizeof(CrabitPreferences::Record),
-                       &voltage, sizeof(voltage)) != FlashStore::Result::Ok)
             return SaveResult::ProgramFailed;
         return tx.close() == FlashStore::Result::Ok ? SaveResult::Saved
                                                     : SaveResult::LockFailed;
@@ -149,14 +137,8 @@ public:
 static_assert(sizeof(SystemConfig) == 48, "Keep existing config Flash format");
 static_assert(sizeof(SystemConfig) + sizeof(CrabitPreferences::Record) <= FLASH_PAGE_SIZE,
               "Preferences must stay inside the existing config page");
-static_assert(sizeof(SystemConfig) + sizeof(CrabitPreferences::Record) +
-                      sizeof(Crabit::Bw16Voltage::Record) <=
-                  FLASH_PAGE_SIZE,
-              "The BW16 voltage trailer must stay inside the existing config page");
-static_assert((sizeof(SystemConfig) + sizeof(CrabitPreferences::Record)) % 8 == 0,
-              "The BW16 voltage trailer keeps doubleword alignment");
 static_assert(sizeof(SystemConfig) + sizeof(CrabitPreferences::Record) == 56,
-              "Keep the BW16 voltage trailer after the unchanged 48+8 layout");
+              "Keep the existing 48+8 settings layout");
 static_assert(offsetof(SystemConfig, brightness) == 36, "Keep old display settings offsets");
 static_assert(offsetof(SystemConfig, enable_ble) == 41, "Keep old BLE settings offset");
 static_assert(offsetof(SystemConfig, watch_face) == 42, "Use only old tail padding");

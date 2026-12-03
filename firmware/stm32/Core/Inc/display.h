@@ -69,6 +69,10 @@ public:
 
     void display() override { Display::present(buffer); }
 
+    // Read-only view of the last painted frame. The development SDK runtime
+    // proof compares it; no existing reader or write path changes.
+    const uint8_t* pixels() const { return buffer; }
+
     int16_t width() override { return 128; }
     int16_t height() override { return 64; }
 };

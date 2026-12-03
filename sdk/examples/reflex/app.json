@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "reflex",
+  "title": "Reflex",
+  "description": "Deterministic reaction-time mini-game using only the portable SDK UI subset.",
+  "header": "app.h"
+}

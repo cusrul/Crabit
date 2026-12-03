@@ -7,10 +7,8 @@ import 'package:crabit_watch_app/core/managers/ble_manager.dart';
 import 'package:crabit_watch_app/core/theme/app_theme.dart';
 import 'package:crabit_watch_app/presentation/pages/home/dashboard_page.dart';
 import 'package:crabit_watch_app/presentation/widgets/app_shell.dart';
-import 'package:crabit_watch_app/presentation/pages/tools/badusb_page.dart';
-import 'package:crabit_watch_app/presentation/pages/ble/sniffer_page.dart';
 import 'package:crabit_watch_app/presentation/pages/settings/settings_page.dart';
-import 'package:crabit_watch_app/presentation/pages/misc/debug_page.dart';
+import 'package:crabit_watch_app/presentation/pages/tools/tools_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -79,10 +77,8 @@ void main() {
               child: AppShell(pages: [
             DashboardPage(
                 controller: controller, previewBuilder: buildPreviewStub),
-            const BadUsbPage(),
-            const SnifferPage(),
+            const ToolsPage(),
             const SettingsPage(),
-            const DebugPage()
           ])),
         ]),
       ),
@@ -119,10 +115,9 @@ void main() {
     );
     await controller.readDiagnostic('diag/snapshot');
     await capture('verified-with-snapshot');
-    for (var index = 1; index < 5; index++) {
+    for (var index = 1; index < 3; index++) {
       await tester.tap(find.byKey(ValueKey('app-nav-$index')));
-      await capture(
-          ['', 'usb-editor', 'wireless-records', 'settings', 'debug'][index]);
+      await capture(['', 'tools', 'settings'][index]);
     }
     await tester.tap(find.byKey(const ValueKey('app-nav-0')));
     tester.view.physicalSize = const Size(360, 800);

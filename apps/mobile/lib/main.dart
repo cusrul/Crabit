@@ -10,7 +10,7 @@ void main() async {
   // 1. 初始化本地存储 (Hive 持久化引擎)
   await StorageManager().init();
 
-  // 开启 Edge-to-Edge 全面屏绘制。
+  // 🌟 沉浸式体验：开启 Edge-to-Edge 全面屏绘制
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(const SystemUiOverlayStyle(
     systemNavigationBarColor: Colors.transparent,
@@ -31,7 +31,7 @@ class MyApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Crabit',
+      title: 'Crabit Watch',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       home: home ?? const HomePage(),

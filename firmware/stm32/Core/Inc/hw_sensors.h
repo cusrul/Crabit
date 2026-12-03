@@ -127,7 +127,7 @@ public:
         if (addr == 0) return;
         uint8_t val;
         // Legacy deep-sleep path; not used by the screen-only wake candidate.
-        val = 0x2F; I2cBus::write(addr, 0x03, &val, 1, 10); 
+        val = 0x2F; I2cBus::write(addr, 0x03, &val, 1, 10);
     }
 
     // 唤醒后恢复运行态档位。
@@ -257,11 +257,11 @@ public:
         else if (I2cBus::read((0x79<<1), 0x00, &id, 1, 10)) addr = (0x79<<1);
 
         if (addr != 0) {
-            val = 0x5A; I2cBus::write(addr, 0x09, &val, 1, 10); 
-            val = 0x00; I2cBus::write(addr, 0x0B, &val, 1, 10); 
-            val = 0x00; I2cBus::write(addr, 0x0A, &val, 1, 10); 
+            val = 0x5A; I2cBus::write(addr, 0x09, &val, 1, 10);
+            val = 0x00; I2cBus::write(addr, 0x0B, &val, 1, 10);
+            val = 0x00; I2cBus::write(addr, 0x0A, &val, 1, 10);
             // 将 Tap 灵敏度相关寄存器设为 0xFF，当前为最大值。
-            val = 0xFF; I2cBus::write(addr, 0x0D, &val, 1, 10); 
+            val = 0xFF; I2cBus::write(addr, 0x0D, &val, 1, 10);
             val = 0xFF; I2cBus::write(addr, 0x0E, &val, 1, 10);
         }
     }
@@ -490,9 +490,15 @@ public:
 // ==========================================
 class Buzzer_Driver : public NanoUI::Sensor {
 private:
-    // Existing user feedback is the higher-priority owner. Game cues reuse this
-    // same driver, PWM configuration and 10 ms update; they are just a second
-    // owner of the one buzzer, never a separate audio path.
+    // The buzzer has one source at a time: either the existing user feedback
+    // path or the BW16 game-tone handoff. PWM is touched only here, and this is
+    // the only place that arbitrates priority, mute, session and rate.
+    //
+    // `is_beeping` used to be a separate bool; the source enum replaces it so a
+    // user beep and a game cue can never both claim the live timer.
+    //
+    // Game tones arrive on app/tone and are published by game_tone_service; the
+    // driver remains the only case that programs htim15.
     enum class ToneSource : uint8_t { None = 0, User, Game };
 
     uint32_t beep_end_time = 0;

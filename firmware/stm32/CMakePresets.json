@@ -1,64 +1,164 @@
 {
-    "version": 3,
-    "configurePresets": [
-        {
-            "name": "default",
-            "hidden": true,
-            "generator": "Ninja",
-            "binaryDir": "${sourceDir}/build/${presetName}",
-		    "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
-            "cacheVariables": {
-            }
-        },
-        {
-            "name": "Debug",
-            "inherits": "default",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Debug"
-            }
-        },
-        {
-            "name": "RelWithDebInfo",
-            "inherits": "default",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "RelWithDebInfo"
-            }
-        },
-        {
-            "name": "Release",
-            "inherits": "default",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "Release"
-            }
-        },
-        {
-            "name": "MinSizeRel",
-            "inherits": "default",
-            "cacheVariables": {
-                "CMAKE_BUILD_TYPE": "MinSizeRel",
-                "CRABIT_POWER_SCREEN_ONLY": "OFF",
-                "CRABIT_DEBUG_STAY_AWAKE": "OFF",
-                "CRABIT_COMPANION_SKIP_LEGACY_AUTOSTART": "ON",
-                "CRABIT_QMI_RUN_PROBE": "OFF"
-            }
-        }
-    ],
-    "buildPresets": [
-        {
-            "name": "Debug",
-            "configurePreset": "Debug"
-        },
-        {
-            "name": "RelWithDebInfo",
-            "configurePreset": "RelWithDebInfo"
-        },
-        {
-            "name": "Release",
-            "configurePreset": "Release"
-        },
-        {
-            "name": "MinSizeRel",
-            "configurePreset": "MinSizeRel"
-        }
-    ]
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "default",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "toolchainFile": "${sourceDir}/cmake/gcc-arm-none-eabi.cmake",
+      "cacheVariables": {}
+    },
+    {
+      "name": "Debug",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "RelWithDebInfo",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
+      }
+    },
+    {
+      "name": "Release",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "MinSizeRel",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "MinSizeRel",
+        "CRABIT_POWER_SCREEN_ONLY": "OFF",
+        "CRABIT_DEBUG_STAY_AWAKE": "OFF",
+        "CRABIT_COMPANION_SKIP_LEGACY_AUTOSTART": "ON",
+        "CRABIT_QMI_RUN_PROBE": "OFF"
+      }
+    },
+    {
+      "name": "UsbDevBench",
+      "inherits": "MinSizeRel",
+      "description": "Development USB diagnostics and guarded DFU; screen-only sleep on the bench",
+      "cacheVariables": {
+        "CRABIT_POWER_SCREEN_ONLY": "ON",
+        "CRABIT_DIAG_HISTORY": "ON",
+        "CRABIT_DIAG_UI_START": "ON",
+        "CRABIT_BW16_USB_BRIDGE_CONTROL": "ON",
+        "CRABIT_STM32_USB_DFU_CONTROL": "ON",
+        "CRABIT_MANAGED_PREFLASH_STOP": "ON",
+        "CRABIT_DIAG_LIVE": "OFF",
+        "CRABIT_DIAG_TEXT": "OFF"
+      }
+    },
+    {
+      "name": "AppOffsetProbe",
+      "inherits": "MinSizeRel",
+      "description": "Offline-only application ELF at 0x08004800; not stock and not flashable as-is",
+      "cacheVariables": {
+        "CRABIT_APP_OFFSET_LAYOUT": "ON"
+      }
+    },
+    {
+      "name": "AppOffsetBench",
+      "inherits": "UsbDevBench",
+      "cacheVariables": {
+        "CRABIT_APP_OFFSET_LAYOUT": "ON"
+      }
+    },
+    {
+      "name": "AppOffsetBenchIwdg",
+      "inherits": "AppOffsetBench",
+      "description": "Development bench with the explicit one-shot IWDG fault; offset/resident layout and screen-only",
+      "cacheVariables": {
+        "CRABIT_BENCH_IWDG": "ON"
+      }
+    },
+    {
+      "name": "A7OfflineUpdate",
+      "inherits": "AppOffsetBench",
+      "description": "Offline-only A7 update: 216 KiB App, identity page 117, KV 118-119, pinned SDK App and CDC input; never deploy",
+      "cacheVariables": {
+        "CRABIT_APP_A7_KV_LAYOUT": "ON",
+        "CRABIT_APP_KV_ADAPTER_PROBE": "ON",
+        "CRABIT_SDK_CDC_INPUT": "ON",
+        "CRABIT_A7_OFFLINE_ROLE": "update"
+      }
+    },
+    {
+      "name": "A7OfflineRollback",
+      "inherits": "AppOffsetBench",
+      "description": "Offline-only A7 safe fallback: same 216 KiB App, identity page 117 and KV 118-119, no third-party App; never deploy",
+      "cacheVariables": {
+        "CRABIT_APP_A7_KV_LAYOUT": "ON",
+        "CRABIT_APP_KV_ADAPTER_PROBE": "OFF",
+        "CRABIT_A7_OFFLINE_ROLE": "rollback"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "Debug",
+      "configurePreset": "Debug"
+    },
+    {
+      "name": "RelWithDebInfo",
+      "configurePreset": "RelWithDebInfo"
+    },
+    {
+      "name": "Release",
+      "configurePreset": "Release"
+    },
+    {
+      "name": "MinSizeRel",
+      "configurePreset": "MinSizeRel"
+    },
+    {
+      "name": "UsbDevBench",
+      "configurePreset": "UsbDevBench",
+      "targets": [
+        "crabit_st"
+      ]
+    },
+    {
+      "name": "AppOffsetProbe",
+      "configurePreset": "AppOffsetProbe",
+      "targets": [
+        "crabit_st"
+      ]
+    },
+    {
+      "name": "AppOffsetBench",
+      "configurePreset": "AppOffsetBench",
+      "targets": [
+        "crabit_st"
+      ]
+    },
+    {
+      "name": "AppOffsetBenchIwdg",
+      "configurePreset": "AppOffsetBenchIwdg",
+      "targets": [
+        "crabit_st"
+      ]
+    },
+    {
+      "name": "A7OfflineUpdate",
+      "configurePreset": "A7OfflineUpdate",
+      "targets": [
+        "crabit_st"
+      ]
+    },
+    {
+      "name": "A7OfflineRollback",
+      "configurePreset": "A7OfflineRollback",
+      "targets": [
+        "crabit_st"
+      ]
+    }
+  ]
 }

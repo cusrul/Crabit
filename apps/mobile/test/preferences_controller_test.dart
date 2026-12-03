@@ -37,6 +37,8 @@ PreferencesReply _snapshot(WatchPreferences value) =>
 
 class _FakeGateway extends ChangeNotifier implements PreferencesGateway {
   @override
+  Stream<PreferencesReply> get watchChanges => const Stream<PreferencesReply>.empty();
+  @override
   bool ready = false;
   int readCalls = 0;
   final writes = <Map<String, int>>[];

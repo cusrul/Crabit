@@ -18,6 +18,24 @@ class UsbDeviceClient {
   String? _scriptId;
   UsbDeviceReply? _lastReply;
   String? _runAttemptedId;
+  int? _scriptEpoch;
+
+  int? get readyEpoch => gateway is SessionUsbDeviceGateway
+      ? (gateway as SessionUsbDeviceGateway).readyEpoch
+      : gateway.isProductReady ? 0 : null;
+  int? get sessionRevision => gateway is SessionUsbDeviceGateway
+      ? (gateway as SessionUsbDeviceGateway).sessionRevision
+      : readyEpoch;
+  UsbKeyboardCapability get keyboardCapability =>
+      gateway is SessionUsbDeviceGateway
+          ? (gateway as SessionUsbDeviceGateway).keyboardCapability
+          : UsbKeyboardCapability.legacy;
+
+  void _checkEpoch(int? epoch) {
+    if (epoch == null || readyEpoch != epoch) {
+      throw StateError('设备连接已改变，请重新操作。');
+    }
+  }
 
   bool get busy => _busy;
   String? get scriptId => _scriptId;
@@ -27,6 +45,7 @@ class UsbDeviceClient {
 
   bool _canRunWithoutBusy(String id) =>
       gateway.isProductReady &&
+      _scriptEpoch != null && _scriptEpoch == readyEpoch &&
       id == _scriptId &&
       _lastReply?.id == id &&
       _lastReply?.state == UsbRamState.ready &&
@@ -34,23 +53,39 @@ class UsbDeviceClient {
       _runAttemptedId != id;
 
   Future<UsbDeviceReply> status() => _exclusive(() async {
+        final epoch = readyEpoch;
+        _checkEpoch(epoch);
+        if (gateway is SessionUsbDeviceGateway) {
+          await (gateway as SessionUsbDeviceGateway).discoverKeyboardCapability();
+          _checkEpoch(epoch);
+        }
         final reply = await _request('status');
+        _checkEpoch(epoch);
         if (reply.result != UsbDeviceResult.snapshot) {
           throw const FormatException('设备没有返回状态快照。');
         }
         _scriptId = reply.hasScript ? reply.id : null;
+        _scriptEpoch = epoch;
         _lastReply = reply;
         return reply;
       });
 
   Future<UsbDeviceReply> upload(String source) => _exclusive(() async {
-        final script = validateUsbScript(source);
+        final epoch = readyEpoch;
+        _checkEpoch(epoch);
+        final capability = gateway is SessionUsbDeviceGateway
+            ? await (gateway as SessionUsbDeviceGateway).discoverKeyboardCapability()
+            : UsbKeyboardCapability.legacy;
+        _checkEpoch(epoch);
+        final script = validateUsbScript(source, capability: capability);
         final id = _newId();
         _scriptId = id;
+        _scriptEpoch = epoch;
         _lastReply = null;
         _runAttemptedId = null;
 
         var reply = await _request('begin:$id:${script.bytes.length}');
+        _checkEpoch(epoch);
         _expect(reply,
             result: UsbDeviceResult.accepted,
             state: UsbRamState.uploading,
@@ -66,6 +101,7 @@ class UsbDeviceClient {
               .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
               .join();
           reply = await _request('chunk:$id:$offset:$hex');
+          _checkEpoch(epoch);
           _expect(reply,
               result: UsbDeviceResult.accepted,
               state: UsbRamState.uploading,
@@ -77,6 +113,7 @@ class UsbDeviceClient {
         }
 
         reply = await _request('commit:$id');
+        _checkEpoch(epoch);
         _expect(reply,
             result: UsbDeviceResult.ready,
             state: UsbRamState.ready,
@@ -149,7 +186,10 @@ class UsbDeviceClient {
     if (!gateway.isProductReady) {
       throw StateError('需要已验证的 Crabit 产品连接。');
     }
+    final epoch = readyEpoch;
+    _checkEpoch(epoch);
     final reply = await gateway.request(command);
+    _checkEpoch(epoch);
     _lastReply = reply;
     return reply;
   }

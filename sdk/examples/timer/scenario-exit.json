@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "frames": 15,
+  "actions": [
+    {"event": "OK", "at_ms": 100},
+    {"event": "BACK", "at_ms": 1200}
+  ],
+  "expected_bmp_sha256": "acaa65cec50da8dbb3f45f35a1aa10b47cb62d04104a6e75866170a049b37e7c"
+}

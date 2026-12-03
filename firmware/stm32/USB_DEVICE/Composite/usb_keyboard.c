@@ -131,7 +131,7 @@ static uint8_t keyboard_sof(USBD_HandleTypeDef *device)
       return USBD_OK;
     }
     const CrabitUsbKeyAction *action = &script_actions[script_step];
-    if (action->key == 0U) {
+    if (action->key == 0U && action->modifier == 0U) {
       if ((uint32_t)(now - last_report_at) >= action->delay_ms) {
         ++script_step;
         last_report_at = now;

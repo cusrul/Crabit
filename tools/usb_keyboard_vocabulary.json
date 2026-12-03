@@ -1,0 +1,22 @@
+{
+  "version": "standard-v1",
+  "source": "https://github.com/hathach/tinyusb/blob/5217cee5de4cd555018da90f9f1bcc87fb1c1d3a/src/class/hid/hid.h",
+  "license": "tools/usb_keyboard_vocabulary.LICENSE",
+  "keys": {
+    "ENTER": 40, "ESC": 41, "BACKSPACE": 42, "TAB": 43, "SPACE": 44,
+    "CAPSLOCK": 57,
+    "F1": 58, "F2": 59, "F3": 60, "F4": 61, "F5": 62, "F6": 63,
+    "F7": 64, "F8": 65, "F9": 66, "F10": 67, "F11": 68, "F12": 69,
+    "PRINTSCREEN": 70, "SCROLLLOCK": 71, "PAUSE": 72, "INSERT": 73,
+    "HOME": 74, "PAGEUP": 75, "DELETE": 76, "END": 77, "PAGEDOWN": 78,
+    "RIGHT": 79, "LEFT": 80, "DOWN": 81, "UP": 82, "NUMLOCK": 83,
+    "KP_DIVIDE": 84, "KP_MULTIPLY": 85, "KP_SUBTRACT": 86, "KP_ADD": 87,
+    "KP_ENTER": 88, "KP_1": 89, "KP_2": 90, "KP_3": 91, "KP_4": 92,
+    "KP_5": 93, "KP_6": 94, "KP_7": 95, "KP_8": 96, "KP_9": 97,
+    "KP_0": 98, "KP_DECIMAL": 99, "APPLICATION": 101
+  },
+  "modifiers": {
+    "CTRL": 1, "SHIFT": 2, "ALT": 4, "GUI": 8, "WIN": 8,
+    "RCTRL": 16, "RSHIFT": 32, "RALT": 64, "RGUI": 128
+  }
+}

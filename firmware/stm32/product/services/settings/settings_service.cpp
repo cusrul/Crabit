@@ -8,6 +8,7 @@
 #include "global_store.h"
 #include "product_preferences.h"
 #include "settings_contract.h"
+#include "settings_schema.h"
 #include "sys_config.h"
 
 extern volatile bool g_coproc_active;
@@ -48,6 +49,24 @@ extern volatile bool g_coproc_active;
         const bool read = strcmp(message.topic, CrabitSettings::READ_TOPIC) == 0;
         const bool set = strcmp(message.topic, CrabitSettings::SET_TOPIC) == 0;
         if (!read && !set) return false;
+
+        // A schema query is a read on the existing topic, so older firmware
+        // answers it with the normal "invalid" reply and the phone falls back
+        // to its built-in list.
+        if (read) {
+            uint8_t index = 0;
+            if (CrabitSettings::parseSchemaCommand(message.value, message.value_len, index)) {
+                char reply[CrabitWire::MAX_VALUE + 1];
+                if (CrabitSettings::buildSchemaChunk(index, reply, sizeof(reply))) {
+                    CrabitLink::send(message.topic, reply, message.request_id);
+                } else if (ConfigManager::settingsResponse(reply, sizeof(reply), "invalid",
+                                                          "payload")) {
+                    CrabitLink::send(message.topic, reply, message.request_id);
+                }
+                return true;
+            }
+        }
+
         const char* result = "invalid";
         const char* error = "payload";
         bool display_deferred = false;

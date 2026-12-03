@@ -18,11 +18,23 @@ class WatchViewport extends StatefulWidget {
     this.inspect = false,
     this.onScroll,
     this.deviceController,
+    this.feed,
+    this.loadingFallback,
+    this.onModelFailed,
   });
   final bool active;
   final bool inspect;
   final ValueChanged<double>? onScroll;
   final DeviceCenterController? deviceController;
+
+  /// External frame/input source. When present no native Launcher or IMU
+  /// poller is created; the same model, asset server and frame route are used.
+  final WatchPreviewFeed? feed;
+
+  /// Shown above the WebView until the model reports ready. The dashboard
+  /// leaves this null and keeps its existing loading spinner.
+  final Widget? loadingFallback;
+  final ValueChanged<String>? onModelFailed;
   @override
   State<WatchViewport> createState() => _WatchViewportState();
 }
@@ -34,20 +46,22 @@ class _WatchViewportState extends State<WatchViewport>
   String? _error;
   bool _ready = false, _tabVisible = true, _appVisible = true;
   Timer? _deadline;
-  late final ImuPosePoller _posePoller;
+  ImuPosePoller? _posePoller;
   bool get _active => widget.active && _tabVisible && _appVisible;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    final ble = BleManager();
-    _posePoller = ImuPosePoller(
-      read: () async =>
-          (await ble.requestDiagnosticChecked('diag/imu', '')).value,
-      // Sample only between foreground operations on the verified product link.
-      canReadBackground: () => ble.canReadBackground,
-    )..addListener(_poseChanged);
+    if (widget.feed == null) {
+      final ble = BleManager();
+      _posePoller = ImuPosePoller(
+        read: () async =>
+            (await ble.requestDiagnosticChecked('diag/imu', '')).value,
+        // Sample only between foreground operations on the verified product link.
+        canReadBackground: () => ble.canReadBackground,
+      )..addListener(_poseChanged);
+    }
     widget.deviceController?.addListener(_deviceChanged);
     _appVisible = !_hidden(WidgetsBinding.instance.lifecycleState);
     unawaited(_open());
@@ -87,7 +101,9 @@ class _WatchViewportState extends State<WatchViewport>
     _deadline = Timer(const Duration(seconds: 45), () => _fail('预览加载超时'));
     try {
       final session = await WatchPreviewSession.open(
-        simulate: Platform.isWindows,
+        simulate:
+            widget.feed == null && (Platform.isWindows || Platform.isAndroid),
+        feed: widget.feed,
       );
       if (!mounted) {
         await session.close();
@@ -109,7 +125,8 @@ class _WatchViewportState extends State<WatchViewport>
       session.pause();
     }
     final web = _web;
-    _posePoller.setActive(
+    final poller = _posePoller;
+    poller?.setActive(
       _active && _ready && (widget.deviceController?.isReady ?? false),
     );
     if (!_ready || web == null) return;
@@ -117,7 +134,7 @@ class _WatchViewportState extends State<WatchViewport>
       web
           .evaluateJavascript(
         source:
-            'window.crabitPreview?.setPresentation({active:$_active,inspect:${widget.inspect},follow:${_posePoller.enabled}})',
+            'window.crabitPreview?.setPresentation({active:$_active,inspect:${widget.inspect},follow:${poller?.enabled ?? false},scroll:${widget.onScroll != null}})',
       )
           .catchError((Object error) {
         if (mounted && _web == web) _fail('预览已中断，请重试');
@@ -128,8 +145,11 @@ class _WatchViewportState extends State<WatchViewport>
 
   void _deviceChanged() {
     if (!mounted) return;
-    if (!(widget.deviceController?.isReady ?? false) && _posePoller.enabled) {
-      _posePoller.setEnabled(false);
+    final poller = _posePoller;
+    if (poller != null &&
+        !(widget.deviceController?.isReady ?? false) &&
+        poller.enabled) {
+      poller.setEnabled(false);
     }
     setState(() {});
     _sync();
@@ -139,7 +159,7 @@ class _WatchViewportState extends State<WatchViewport>
     if (!mounted) return;
     setState(() {});
     _sync();
-    final pose = _posePoller.pose;
+    final pose = _posePoller?.pose;
     final web = _web;
     if (!_ready || web == null) return;
     final quaternion = pose?.quaternion ?? const [0.0, 0.0, 0.0, 1.0];
@@ -166,6 +186,7 @@ class _WatchViewportState extends State<WatchViewport>
       _error = error;
       _ready = false;
     });
+    widget.onModelFailed?.call(error);
     if (session != null) unawaited(session.close());
   }
 
@@ -173,8 +194,8 @@ class _WatchViewportState extends State<WatchViewport>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.deviceController?.removeListener(_deviceChanged);
-    _posePoller.removeListener(_poseChanged);
-    _posePoller.dispose();
+    _posePoller?.removeListener(_poseChanged);
+    _posePoller?.dispose();
     _deadline?.cancel();
     _web = null;
     final session = _session;
@@ -282,54 +303,67 @@ class _WatchViewportState extends State<WatchViewport>
               },
             ),
           ),
+        if (!_ready && widget.loadingFallback != null)
+          Positioned.fill(child: widget.loadingFallback!),
         if (!_ready) const Center(child: CircularProgressIndicator()),
-        Positioned(
-          left: 8,
-          right: 8,
-          bottom: 8,
-          child: Material(
-            color: Theme.of(
-              context,
-            ).colorScheme.surface.withValues(alpha: 0.94),
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                children: [
-                  TextButton.icon(
-                    onPressed: !_active ||
-                            !(widget.deviceController?.isReady ?? false)
-                        ? null
-                        : () => _posePoller.setEnabled(!_posePoller.enabled),
-                    icon: Icon(
-                      _posePoller.enabled
-                          ? Icons.pause_circle_outline
-                          : Icons.screen_rotation_outlined,
-                      size: 17,
+        if (_posePoller case final poller?
+            when !Platform.isAndroid &&
+                (widget.deviceController?.isReady ?? false))
+          Positioned(
+            left: 8,
+            right: 8,
+            bottom: 8,
+            child: Material(
+              color: Theme.of(
+                context,
+              ).colorScheme.surface.withValues(alpha: 0.94),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      poller.enabled
+                          ? '姿态来自手表，屏幕为本地预览'
+                          : (Platform.isWindows || Platform.isAndroid)
+                              ? '本地 NanoUI'
+                              : '模型预览',
+                      style: const TextStyle(fontSize: 11),
                     ),
-                    label: Text(_posePoller.enabled ? '停止倾斜' : 'IMU 倾斜'),
-                  ),
-                  TextButton(
-                    onPressed: _posePoller.pose == null
-                        ? null
-                        : () {
-                            _posePoller.calibrate();
-                            _poseChanged(snap: true);
-                          },
-                    child: const Text('校准零位'),
-                  ),
-                  Text(
-                    _posePoller.status + (_posePoller.stale ? ' · 过期' : ''),
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
-                ],
+                    TextButton.icon(
+                      onPressed: !_active ||
+                              !(widget.deviceController?.isReady ?? false)
+                          ? null
+                          : () => poller.setEnabled(!poller.enabled),
+                      icon: Icon(
+                        poller.enabled
+                            ? Icons.pause_circle_outline
+                            : Icons.screen_rotation_outlined,
+                        size: 17,
+                      ),
+                      label: Text(poller.enabled ? '停止倾斜' : 'IMU 倾斜'),
+                    ),
+                    TextButton(
+                      onPressed: poller.pose == null
+                          ? null
+                          : () {
+                              poller.calibrate();
+                              _poseChanged(snap: true);
+                            },
+                      child: const Text('校准零位'),
+                    ),
+                    Text(
+                      poller.status + (poller.stale ? ' · 过期' : ''),
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }

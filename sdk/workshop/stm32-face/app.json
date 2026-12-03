@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "id": "workshop-stm32-face",
+  "title": "STM32 Workshop Face",
+  "header": "app.h"
+}

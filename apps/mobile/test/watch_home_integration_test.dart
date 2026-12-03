@@ -84,8 +84,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets(
-      'scrolling out pauses the preview and shortcuts request existing destinations',
+  testWidgets('scrolling out pauses the preview and back restores it',
       (tester) async {
     tester.view.physicalSize = const Size(800, 700);
     tester.view.devicePixelRatio = 1;
@@ -93,11 +92,9 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final controller = DeviceCenterController(link: FakeDeviceLink());
     addTearDown(controller.dispose);
-    final destinations = <int>[];
     await tester.pumpWidget(MaterialApp(
         home: DashboardPage(
             controller: controller,
-            onNavigate: destinations.add,
             previewBuilder: (_, active, inspect) =>
                 _Preview(active: active, inspect: inspect))));
     await tester.pumpAndSettle();
@@ -105,13 +102,6 @@ void main() {
         find.byKey(const ValueKey('device-scroll')), const Offset(0, -900));
     await tester.pumpAndSettle();
     expect(find.textContaining('paused'), findsOneWidget);
-    for (final index in [1, 2, 3]) {
-      final target = find.byKey(ValueKey('device-shortcut-$index'));
-      await tester.ensureVisible(target);
-      await tester.tap(target);
-      await tester.pump();
-    }
-    expect(destinations, [1, 2, 3]);
     await tester.drag(
         find.byKey(const ValueKey('device-scroll')), const Offset(0, 2000));
     await tester.pumpAndSettle();

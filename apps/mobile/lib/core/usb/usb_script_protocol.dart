@@ -1,3 +1,7 @@
+import 'usb_keyboard_vocabulary.dart';
+
+enum UsbKeyboardCapability { legacy, standardV1 }
+
 const int usbScriptMaxBytes = 512;
 const int usbScriptMaxLineBytes = 128;
 const int usbScriptMaxActions = 128;
@@ -26,7 +30,8 @@ class ValidatedUsbScript {
   final int totalDurationMs;
 }
 
-ValidatedUsbScript validateUsbScript(String source) {
+ValidatedUsbScript validateUsbScript(String source,
+    {UsbKeyboardCapability capability = UsbKeyboardCapability.legacy}) {
   for (final codeUnit in source.codeUnits) {
     if (codeUnit > 0x7f ||
         (codeUnit < 0x20 && codeUnit != 0x0a && codeUnit != 0x0d)) {
@@ -91,6 +96,31 @@ ValidatedUsbScript validateUsbScript(String source) {
         throw UsbScriptValidationException('第 $lineNumber 行 DELAY 超过 30000。');
       }
       lineRuntimeMs = delay;
+    } else if (capability == UsbKeyboardCapability.standardV1) {
+      final tokens = line.split(RegExp(r'[ +]'));
+      var modifiers = 0;
+      var hasKey = false;
+      for (final token in tokens) {
+        final modifier = usbStandardModifiers[token];
+        if (modifier != null) {
+          if (hasKey || modifiers & modifier != 0) {
+            throw UsbScriptValidationException('第 $lineNumber 行修饰键无效。');
+          }
+          modifiers |= modifier;
+        } else {
+          if (hasKey || !(usbStandardKeys.containsKey(token) ||
+              (token.length == 1 &&
+                  token.codeUnitAt(0) >= 0x21 &&
+                  token.codeUnitAt(0) <= 0x7e &&
+                  token != '+'))) {
+            throw UsbScriptValidationException('第 $lineNumber 行按键无效。');
+          }
+          hasKey = true;
+        }
+      }
+      if (!hasKey && modifiers == 0) {
+        throw UsbScriptValidationException('第 $lineNumber 行命令不受支持。');
+      }
     } else if (simpleKeys.contains(line)) {
       // A single key action.
     } else {

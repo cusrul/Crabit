@@ -42,10 +42,10 @@ class WatchPreviewStage extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
                   child: Text(
                       !interactive
-                          ? '模型预览 · NanoUI 交互暂限 Windows'
+                          ? '模型预览 · 本机交互仅支持 Windows 与 Android'
                           : expanded
-                              ? '点击按键操作 · 右侧长按返回 · 拖动旋转'
-                              : '点击模型上的按键体验界面',
+                              ? '拖动旋转 · 滚轮缩放 · 长按 OK 返回'
+                              : '拖动旋转 · 点击按键体验',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall)),
             ])),

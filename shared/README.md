@@ -1,4 +1,5 @@
 # Shared Contracts
 
-这里存放 STM32 和 RTL8720DN 之间真正共享的协议定义、消息结构、版本号和
-兼容性说明。当前迁移阶段只建立目录边界，尚未从两个固件抽取共享实现。
+This directory is a legacy placeholder. The shared STM32 and BW16 protocol,
+settings, and message definitions live in [`firmware/shared/`](../firmware/shared/).
+Put changes to those contracts there, not here.

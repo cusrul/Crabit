@@ -7,11 +7,15 @@
 #include "FreeRTOS.h"
 #include "flash_store.h"
 
-// Flash 物理地址映射
-#define ARMORY_INDEX_PAGE   62
-#define ARMORY_INDEX_ADDR   0x0801F000  // 任务索引区 (2KB)
-#define ARMORY_PAYLOAD_PAGE 56
-#define ARMORY_PAYLOAD_ADDR 0x0801C000  // 脚本数据区 (12KB)
+// The linker owns the reserved range; these symbols are addresses, not bytes.
+extern "C" {
+extern const uint8_t __crabit_store_index;
+extern const uint8_t __crabit_store_start;
+}
+#define ARMORY_INDEX_ADDR   reinterpret_cast<uintptr_t>(&__crabit_store_index)
+#define ARMORY_PAYLOAD_ADDR reinterpret_cast<uintptr_t>(&__crabit_store_start)
+#define ARMORY_INDEX_PAGE   ((ARMORY_INDEX_ADDR - FLASH_BASE) / FLASH_PAGE_SIZE)
+#define ARMORY_PAYLOAD_PAGE ((ARMORY_PAYLOAD_ADDR - FLASH_BASE) / FLASH_PAGE_SIZE)
 
 struct __attribute__((aligned(8))) PayloadTask {
     uint32_t magic;         // 0xDEADBEEF

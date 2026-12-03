@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "id": "a7_kv",
+  "title": "A7 KV Probe",
+  "description": "Offline-only acceptance App for the public SDK storage load/save interface on the non-deployable A7 layout.",
+  "header": "app.h"
+}

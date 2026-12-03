@@ -34,12 +34,12 @@ void enableBackupAccess() {
 Fault::Reason Fault::lastBoot() {
     enableBackupAccess();
     const uint32_t saved = faultBackupRegister();
-    if ((saved & 0xFFFFFF00u) != BackupMagic) {
-        HAL_PWR_DisableBkUpAccess();
-        return Reason::None;
-    }
+    // Keep the backup domain writable. The RTC calendar writers (network
+    // weather and the time-set page) cannot update TR/DR while DBP is clear,
+    // and HAL still reports OK when those writes are ignored. MspInit enables
+    // this once; Fault::reset enables it again before writing its own marker.
+    if ((saved & 0xFFFFFF00u) != BackupMagic) return Reason::None;
     faultBackupRegister() = 0;
-    HAL_PWR_DisableBkUpAccess();
     const uint8_t code = static_cast<uint8_t>(saved & 0xFFu);
     return code <= static_cast<uint8_t>(Reason::HardFault) ? static_cast<Reason>(code)
                                                            : Reason::Boot;

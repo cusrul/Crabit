@@ -10,6 +10,7 @@ const watchFaceNames = <int, String>{
   2: '极简',
   3: '左右分区',
   4: '双行时刻',
+  5: 'LULU',
 };
 
 /// Product preferences exposed by the watch. [deepSleep] is a read-only
@@ -82,15 +83,23 @@ class WatchPreferences {
 }
 
 class PreferencesReply {
-  const PreferencesReply(this.result, this.error, this.preferences);
+  const PreferencesReply(this.result, this.error, this.preferences,
+      {this.rawValues});
 
   final String result;
   final String error;
   final WatchPreferences preferences;
 
+  /// Numeric fields exactly as received, including keys this app version does
+  /// not know yet. The preferences panel renders those from the watch schema.
+  /// Null means the reply was built locally, so the known fields are complete.
+  final Map<String, int>? rawValues;
+
+  Map<String, int> get values => rawValues ?? preferences.fields;
+
   factory PreferencesReply.parse(String value) {
     if (utf8.encode(value).length > preferencesMaxValueBytes ||
-        !RegExp(r'^[a-z0-9_=;]+$').hasMatch(value)) {
+        !RegExp(r'^[a-z0-9_=;\-]+$').hasMatch(value)) {
       throw const FormatException('Invalid preferences response');
     }
 
@@ -117,7 +126,9 @@ class PreferencesReply {
       'face',
       'deep_sleep',
     };
-    if (fields.length != keys.length || !fields.keys.every(keys.contains)) {
+    // Known fields are mandatory; unknown ones are ignored so a newer watch
+    // firmware can add fields without breaking older apps.
+    if (!keys.every(fields.containsKey)) {
       throw const FormatException('Incomplete preferences response');
     }
 
@@ -147,6 +158,13 @@ class PreferencesReply {
 
     bool flag(String key) => number(key, 0, 1) == 1;
 
+    final values = <String, int>{};
+    for (final entry in fields.entries) {
+      if (entry.key == 'result' || entry.key == 'error') continue;
+      final parsed = int.tryParse(entry.value);
+      if (parsed != null) values[entry.key] = parsed;
+    }
+
     return PreferencesReply(
       result,
       error,
@@ -159,9 +177,10 @@ class PreferencesReply {
         led: flag('led'),
         volume: number('volume', 0, 100),
         ledLevel: number('led_level', 0, 100),
-        face: number('face', 0, 4),
+        face: number('face', 0, watchFaceNames.length - 1),
         deepSleep: flag('deep_sleep'),
       ),
+      rawValues: values,
     );
   }
 }
@@ -180,8 +199,13 @@ String encodePreferencesPatch(Map<String, int> fields) {
       'led' =>
         entry.value == 0 || entry.value == 1,
       'volume' || 'led_level' => entry.value >= 0 && entry.value <= 100,
-      'face' => entry.value >= 0 && entry.value <= 4,
-      _ => false,
+      'face' => watchFaceNames.containsKey(entry.value),
+      // Read-only capability bit; never a writable preference.
+      'deep_sleep' => false,
+      // Forward compatibility for schema-described preferences fields.
+      _ => _forwardKey.hasMatch(entry.key) &&
+          entry.value >= -2147483648 &&
+          entry.value <= 2147483647,
     };
     if (!valid) throw const FormatException('Invalid preferences patch');
   }
@@ -192,3 +216,5 @@ String encodePreferencesPatch(Map<String, int> fields) {
   }
   return value;
 }
+
+final RegExp _forwardKey = RegExp(r'^[a-z][a-z0-9_]{0,31}$');

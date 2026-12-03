@@ -46,7 +46,12 @@ String encodeSettingsPatch(Map<String, int> fields) {
       'invert' => entry.value == 0 || entry.value == 1,
       'screen_off_ms' => entry.value > 0 && entry.value <= settingsMaxDelayMs,
       'deep_sleep_ms' => entry.value >= 0 && entry.value <= settingsMaxDelayMs,
-      _ => false,
+      // Forward compatibility: a watch that adds a settings field describes
+      // it through the schema. Keep the key ASCII-safe and bounded instead of
+      // rejecting every field this app build was not compiled with.
+      _ => _forwardKey.hasMatch(entry.key) &&
+          entry.value >= -2147483648 &&
+          entry.value <= 2147483647,
     };
     if (!valid) throw const FormatException('Invalid settings patch');
   }
@@ -57,12 +62,20 @@ String encodeSettingsPatch(Map<String, int> fields) {
   return value;
 }
 
+final RegExp _forwardKey = RegExp(r'^[a-z][a-z0-9_]{0,31}$');
+
 class SettingsReply {
-  const SettingsReply(this.result, this.error, this.display, this.settings);
+  SettingsReply(this.result, this.error, this.display, this.settings,
+      {Map<String, int>? values})
+      : values = values ?? settings.fields;
   final String result;
   final String error;
   final String display;
   final WatchSettings settings;
+
+  /// Every numeric field in the reply, including keys this app version does
+  /// not know yet. The settings page renders those from the watch schema.
+  final Map<String, int> values;
   factory SettingsReply.parse(String value) {
     if (utf8.encode(value).length > 191 ||
         !RegExp(r'^[a-z0-9_=;\-]+$').hasMatch(value)) {
@@ -85,7 +98,9 @@ class SettingsReply {
       'screen_off_ms',
       'deep_sleep_ms'
     };
-    if (fields.length != keys.length || !fields.keys.every(keys.contains)) {
+    // Known fields are mandatory; unknown ones are ignored so a newer watch
+    // firmware can add fields without making older apps fail the whole read.
+    if (!keys.every(fields.containsKey)) {
       throw const FormatException('Incomplete settings response');
     }
     final result = fields['result']!;
@@ -115,6 +130,17 @@ class SettingsReply {
       return parsed;
     }
 
+    final values = <String, int>{};
+    for (final entry in fields.entries) {
+      if (entry.key == 'result' ||
+          entry.key == 'error' ||
+          entry.key == 'display') {
+        continue;
+      }
+      final parsed = int.tryParse(entry.value);
+      if (parsed != null) values[entry.key] = parsed;
+    }
+
     return SettingsReply(
         result,
         error,
@@ -123,6 +149,7 @@ class SettingsReply {
             brightness: number('brightness', -1, 1000),
             invert: number('invert', 0, 1) == 1,
             screenOffMs: number('screen_off_ms', 0, 0xffffffff),
-            deepSleepMs: number('deep_sleep_ms', 0, 0xffffffff)));
+            deepSleepMs: number('deep_sleep_ms', 0, 0xffffffff)),
+        values: values);
   }
 }

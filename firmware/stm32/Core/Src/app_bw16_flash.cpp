@@ -3,7 +3,7 @@
 #include "uart_owner.h"
 #include "main.h"  // 提供 GPIOA 句柄与 HAL_GetTick
 #include "axp2101.h"
-#include "bw16_voltage_config.h"
+#include "bw16_usb_bridge_control.h"
 #include <string.h>
 #define SYS_USB_MODE 1
 #ifndef SYS_USB_MODE
@@ -115,6 +115,9 @@ extern "C" {
     // 模式 B：USB 与 BW16 UART 的专用桥接循环
     // ==========================================
     bool BW16_Dedicated_Bridge() {
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+        if (!BW16_UsbBridgeMayStart()) return false;
+#endif
         // 0. 先取得独占权：任何普通 RX/TX 都必须在改引脚/波特率前停下。
         if (!UartOwner_Claim(UART_OWNER_FLASH)) {
             if (Usb::rxReady()) Usb::consumeRx();
@@ -156,8 +159,8 @@ extern "C" {
         HAL_GPIO_WritePin(GPIOA, GPIO_PIN_2, GPIO_PIN_RESET);
         HAL_Delay(500); // 确保 BW16 内部彻底放电
 
-        // 4. 打开 BW16 电源域：DCDC3 使用已保存档位。必须先供电，后接总线，避免未供电倒灌导致复位。
-        AXP2101_SetDC3Voltage(Crabit::Bw16Voltage::targetMv());
+        // 4. 打开 BW16 电源域：DCDC3 = 3.0V。必须先供电，后接总线，避免未供电倒灌导致复位。
+        AXP2101_SetDC3Voltage(3000);
         AXP2101_SetDC3Enable(true);
         HAL_Delay(100);
 
@@ -213,7 +216,13 @@ extern "C" {
         bool requested_exit = false;
 
         // 6. 无限循环：在 USB 与 BW16 之间双向搬运数据
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+        bridge_failed = !BW16_UsbBridgeReady();
+        while (!bridge_failed) {
+            if (BW16_UsbBridgeExitRequested()) break;
+#else
         while (1) {
+#endif
             // line coding 由 USB 控制中断记录，只在本任务的安全点应用。
             uint32_t baudrate = 0;
             if (UartOwner_TakePendingLineCoding(&baudrate)) {
@@ -310,6 +319,11 @@ extern "C" {
 
         // 死等彻底松手，防止退出后误触上一级界面的按钮
         if (requested_exit) {
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+            // Keep the physical abort as a recovery path, but do not report it
+            // as a successful host-requested exit or wait on a stuck button.
+            if (BW16_UsbBridgeAutomatic()) return false;
+#endif
             while (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_7) == GPIO_PIN_RESET) {}
         }
 

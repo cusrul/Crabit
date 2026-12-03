@@ -7,12 +7,10 @@ import '../../../core/battery/ble_battery_gateway.dart';
 import '../../../core/managers/ble_manager.dart';
 import '../../../core/managers/storage_manager.dart';
 import '../../widgets/app_shell.dart';
-import '../ble/sniffer_page.dart';
-import '../misc/debug_page.dart';
 import '../settings/settings_page.dart';
-import '../weather/weather_page.dart';
-import '../tools/badusb_page.dart';
+import '../tools/tools_page.dart';
 import 'dashboard_page.dart';
+import 'local_sdk_workshop_page.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -43,12 +41,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       canSample: () => ble.canReadBackground,
     );
     _pages = [
-      DashboardPage(onNavigate: _select, batteryController: _battery),
-      const BadUsbPage(),
-      const SnifferPage(),
-      SettingsPage(onOpenTimeWeather: () => _select(5)),
-      const DebugPage(),
-      const WeatherPage()
+      DashboardPage(batteryController: _battery),
+      const LocalSdkWorkshopPage(),
+      const ToolsPage(),
+      // Weather and time sync live inside settings; the tab was noise.
+      const SettingsPage(),
     ];
     AppState();
     WidgetsBinding.instance.addObserver(this);

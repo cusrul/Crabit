@@ -4,28 +4,70 @@ Ordinary example compilation needs no Python. Regeneration needs Python 3.10+
 and Pillow (`python -m pip install -r requirements.txt`); video import alone
 also needs opencv-python. Tkinter is needed only for the graphical tools.
 
+## Headless media preview and export
+
+`media_builder.py` handles one still image, GIF, or short mp4/avi/mov without
+Tkinter. It reuses the GUI's LANCZOS fit, threshold/dither conversion,
+`pack_bitmap` packing, 12-byte media header and `export_media` write boundary.
+Pillow is enough for images and GIF; video additionally needs OpenCV.
+
+Preview is the default and does not write project outputs. Explicit `--export`
+is required to replace the generated resource files:
+
+```bash
+# Still image: explicit target size and a hard threshold.
+python /path/to/NanoUI/tools/media_builder.py \
+  --input art.png --width 128 --height 64 --threshold 128
+
+# Crop source pixels, letterbox into 96x48, then invert.
+python /path/to/NanoUI/tools/media_builder.py \
+  --input art.png --width 96 --height 48 --fit contain --crop 10,8,300,200 --invert
+
+# GIF or video: sample at 10 FPS, keep 0.2s..1.2s, preview 4 frames.
+python /path/to/NanoUI/tools/media_builder.py \
+  --input clip.gif --width 128 --height 64 --fps 10 \
+  --start-time 0.2 --end-time 1.2 --preview-frames 4
+
+# Export only after the preview looks right. --name defaults to the filename.
+python /path/to/NanoUI/tools/media_builder.py \
+  --input art.png --width 128 --height 64 --threshold 128 \
+  --name title_art --config /path/to/nanoui-assets.json --export
+```
+
+`--fit cover` (default) center-crops to the target aspect, `contain` letterboxes
+on `--background`, and `stretch` resizes directly. `--crop left,top,width,height`
+uses source pixels. Dither is the default tone mode; `--dither` is explicit,
+`--no-dither` uses threshold 128, and `--threshold 0..255` selects a hard
+threshold. For animation, use either `--start-frame`/`--end-frame` (inclusive)
+or `--start-time`/`--end-time`; the GUI-compatible step is
+`max(1, round(source_fps / fps))`.
+
+The JSON report goes to stdout and includes target `width`/`height`, stored
+`fps`, actual `sampling_fps`, selected `frames`, `frame_bytes`, total `bytes`,
+source details, and preview/export paths. Failures go to stderr with status 1.
+Preview PNGs are decoded from the exact packed frame bytes. Stills produce one
+native-size PNG; animations produce a contact sheet with at most
+`--preview-frames` (default 6) evenly chosen frames. `--preview-frame N` also
+writes that selected frame at native size. Without `--preview-dir`, previews go
+to a new system temporary directory. `--config` is needed only for `--export`;
+the existing font and asset preservation behavior is unchanged.
+
+Headless limits are intentionally small: 64 MiB input, 16M source pixels,
+10,000 source frames, 2048 per target dimension (4M target pixels), 300 selected
+frames by default (512 maximum), 16 MiB packed output, and 24 contact-sheet
+frames. `--max-frames` may lower the selected-frame limit. Use the GUI for
+larger media.
+
 Create `nanoui-assets.json` beside your application project:
 
 ```json
 {"app_dirs": ["App"], "output_dir": "Assets/generated"}
 ```
 
-Use the existing resource selector as the single entry point:
-
-```powershell
-python /path/to/NanoUI/tools/resource_gui.py --config /path/to/nanoui-assets.json check
-python /path/to/NanoUI/tools/resource_gui.py --config /path/to/nanoui-assets.json fonts
-python /path/to/NanoUI/tools/resource_gui.py --config /path/to/nanoui-assets.json images
-```
-
-`check` scans and packs fonts in memory without writing; `fonts` writes the
-generated fonts; `images` opens the original image/animation editor. Only GUI
-actions need Tkinter. With no action, the same entry opens the configuration
-selector, including a check button. No extra App manifest or UI directory is
-required. Keep dynamic text additions in the existing `extra_text` field.
-
-Existing `font_builder.py --config ... [--check]`, `asset_builder.py --config ...`
-and platform wrappers remain compatible.
+Run `python /path/to/NanoUI/tools/font_builder.py --config /path/to/nanoui-assets.json`.
+Use `--check` to scan and pack without writing. `resource_gui.py` can create/select
+this configuration and open font generation or the original image/animation UI.
+`asset_builder.py --config ...` opens the image tool directly.
 
 Paths resolve against the configuration, never the working directory. Generated
 `nanoui_assets.h`, `nanoui_assets.cpp` and `nanoui_font_provider.cpp` belong to
@@ -38,10 +80,6 @@ not a C++ parser: runtime text, translated strings or custom text helpers need
 `extra_text`, `sizes` or `text_helpers`. Default BDF heights are 8, 10, 12, 16,
 24; missing glyphs/sizes and STYLE_ART need an explicitly configured `ttf_font`.
 There is no implicit Windows font dependency or silent replacement font.
-Nested generated/build/examples/experimental/`.git`/`__pycache__`/backup directories are
-excluded from scanning (backup names contain `backup`, are `bak`, or end in
-`.bak`, case-insensitively). An explicitly configured scan root is still scanned,
-even if its name is `examples` or `build`; exclusions apply below that root.
 
 A BDF filename/height does not imply coverage of every character. In particular,
 the bundled `5x8.bdf` has no Chinese glyphs. The generator packs every scanned
@@ -93,14 +131,6 @@ files. This is not a crash-atomic multi-file transaction; keep resources in Git
 and regenerate after interrupted power/process execution. Do not run two
 generators against the same output concurrently. Unknown resource formats are
 rejected instead of silently overwritten.
-
-Keep product and example outputs separate. The BW16 examples configuration now
-writes to `build/font-examples-candidate`, not product `src`; this is an isolated
-candidate, not an automatically integrated example build. It does not seed the
-product media block: example integration must explicitly provide required media
-and build inputs. The known repository configurations have an output-separation
-test; the tool does not discover arbitrary competing configurations or lock
-concurrent writers. Font and media data still share the existing output format.
 
 The bundled BDF files are original font inputs, not merged generated subsets.
 See `../assets/fonts/SOURCES.md` for provenance and redistribution limitations.

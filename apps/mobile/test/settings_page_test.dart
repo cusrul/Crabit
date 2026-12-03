@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crabit_watch_app/core/settings/settings_gateway.dart';
@@ -6,6 +7,8 @@ import 'package:crabit_watch_app/presentation/pages/settings/settings_page.dart'
 import 'package:crabit_watch_app/presentation/widgets/slider_overlay_scope.dart';
 
 class _Gateway extends ChangeNotifier implements SettingsGateway {
+  @override
+  Stream<SettingsReply> get watchChanges => const Stream<SettingsReply>.empty();
   @override
   bool ready = true;
   @override

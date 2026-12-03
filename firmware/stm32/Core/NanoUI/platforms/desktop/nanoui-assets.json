@@ -1,7 +1,8 @@
 {
   "app_dirs": [
     "../../app_real",
-    "../../../../../../apps/mobile/native/nanoui_sim/platform/stm32"
+    "../../app_desktop",
+    "."
   ],
   "output_h": "../../assets/generated/desktop/NanoUI/nanoui_assets.h",
   "output_cpp": "../../assets/generated/desktop/nanoui_assets.cpp",

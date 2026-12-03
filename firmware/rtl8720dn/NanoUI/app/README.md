@@ -19,11 +19,10 @@ app/
 └── README.md
 ```
 
-- 新 App 必须使用 `apps/<category>/<id>/` 包结构（`app.h` + `README.md` +
-  `LICENSE`），并在 `app/arduboy30_registry.h` 的单一 C++ 表中登记一次；不再
-  创建 `app.json`。校验命令为 `python tools/bw16_apps.py validate`。
+- 新 App 必须使用 `apps/<category>/<id>/` 包结构，填写 `app.json`，并运行
+  `python tools/bw16_apps.py validate`。
 - 既有无线 App 暂时以单文件形式放在 `apps/wireless/`；后续迁移到独立目录时
-  使用 `README.md` + `LICENSE` 和单一 C++ 注册，不恢复 `app.json`。
+  再补 manifest，不和新游戏改造混在一起。
 - `core/launcher.h` 只负责菜单登记和构建开关；App 实现不要放回 `app/` 根目录。
 - `compat/arduboy/` 是复用层，不是 App；不要把游戏源码放进兼容层目录。
 

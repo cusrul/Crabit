@@ -51,7 +51,7 @@ HAL_StatusTypeDef AXP2101_Init(void) {
     AXP2101_SetALDOVoltage(3, 3300);
 
     // 开启开关 (DC1开, DC3默认关, AL123开)
-    AXP2101_WriteReg(0x80, 0x01); 
+    AXP2101_WriteReg(0x80, 0x01);
     AXP2101_WriteReg(0x90, 0x07);
 
     // 开启通用 ADC / 温度 / VSYS / VBUS / VBAT

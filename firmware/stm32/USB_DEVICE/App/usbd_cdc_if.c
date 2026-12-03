@@ -20,6 +20,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "usbd_cdc_if.h"
+#include "bw16_usb_bridge_control.h"
 
 /* USER CODE BEGIN INCLUDE */
 
@@ -168,6 +169,9 @@ static int8_t CDC_Init_FS(void)
   USBD_CDC_SetTxBuffer(&hUsbDeviceFS, UserTxBufferFS, 0, CRABIT_USB_CDC_CLASS);
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, UserRxBufferFS);
   CrabitUsb_DiagReset();
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+  BW16_UsbBridgeControlLines(0);
+#endif
   return (USBD_OK);
   /* USER CODE END 3 */
 }
@@ -180,6 +184,9 @@ static int8_t CDC_DeInit_FS(void)
 {
   /* USER CODE BEGIN 4 */
   CrabitUsb_DiagReset();
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+  BW16_UsbBridgeControlLines(0);
+#endif
   return (USBD_OK);
   /* USER CODE END 4 */
 }
@@ -264,11 +271,20 @@ static int8_t CDC_Control_FS(uint8_t cmd, uint8_t* pbuf, uint16_t length)
     break;
 
     case CDC_SET_CONTROL_LINE_STATE:
-
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+      if (length == 0U && pbuf != NULL) {
+        BW16_UsbBridgeControlLines(((const USBD_SetupReqTypedef*)pbuf)->wValue);
+      }
+#endif
     break;
 
     case CDC_SEND_BREAK:
-
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+      // For a zero-length class request, Cube supplies the setup packet.
+      if (length == 0U && pbuf != NULL) {
+        BW16_UsbBridgeBreak(((const USBD_SetupReqTypedef*)pbuf)->wValue);
+      }
+#endif
     break;
 
   default:
@@ -305,11 +321,11 @@ static int8_t CDC_Receive_FS(uint8_t* Buf, uint32_t *Len)
 
       // Do not re-arm USBD_CDC_ReceivePacket(): the endpoint NAKs until the
       // bridge has finished this packet.
-      return (USBD_OK); 
+      return (USBD_OK);
   }
 
   CrabitUsb_DiagReceive(Buf, *Len);
-  
+
   // ?? UI ????????????????????
   USBD_CDC_SetRxBuffer(&hUsbDeviceFS, &Buf[0]);
   USBD_CDC_ReceivePacket(&hUsbDeviceFS);

@@ -286,6 +286,7 @@ class PooledVector {
         return true;
     }
 
+    bool reserveForPush() { return reserve(count + 1); }
     size_t size() const { return count; }
     constexpr size_t capacity() const { return MaxCapacity; }
     bool empty() const { return count == 0; }
