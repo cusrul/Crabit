@@ -7,7 +7,7 @@
 #include "app_real/app_clock.h" 
 #include "sys_config.h"
 #include "flash_store.h"
-#include "health.h" 
+#include "health.h"
 #include "main.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -15,12 +15,18 @@
 #include "semphr.h"       
 #include <math.h>
 #include <stdarg.h> 
+#include <string.h>
 
 
 #include "display.h"
 #include "hw_input.h"
 #include "hw_sensors.h"
 #include "usb.h"
+#include "bw16_usb_bridge_control.h"
+#include "stm32_usb_dfu.h"
+#if CRABIT_MANAGED_PREFLASH_STOP
+#include "preflash_ble_stop.h"
+#endif
 #include "i2c_bus.h"
 #include "sensor_task.h"
 #include "wake_log.h"
@@ -41,6 +47,55 @@
 #include "ameba_session.h"
 #include "companion_ble.h"
 #include "companion_trace.h"
+#if CRABIT_SDK_VERIFY
+#include "sdk_runtime_proof.h"
+#include "sdk_runtime_proof_stm32.h"
+#endif
+#if CRABIT_DIAG_UI_START
+#include "app_real/components/bw16_power_state.h"
+#include "usb_diag.h"
+#include "uart_owner.h"
+
+namespace {
+// Wire values: UI_DIAG_REQUEST with sid=0. Old firmware combined UI cases as 4.
+enum class UiDiagGate : uint32_t {
+    Ready = 0, I2cBusy = 1, UsbUnavailable = 2, UartBusy = 3,
+    Bw16Busy = 5, Bw16PowerUnreadable = 6, DisplayUnavailable = 7,
+    FrameAppActive = 8, NoRootPage = 9, AdditionalPages = 10,
+};
+
+UiDiagGate prepareDiagnosticUi(bool i2c_locked, WindowManager& window) {
+    if (!i2c_locked) return UiDiagGate::I2cBusy;
+    if (!Usb::configured()) return UiDiagGate::UsbUnavailable;
+    if (!UartOwner_Normal()) return UiDiagGate::UartBusy;
+    if (AppManager::frameAppActive()) return UiDiagGate::FrameAppActive;
+    const auto pages = window.getStackSize();
+    if (pages == 0) return UiDiagGate::NoRootPage;
+    if (pages != 1) return UiDiagGate::AdditionalPages;
+    if (Crabit::CompanionBle::hardwareActive() || Crabit::CompanionBle::hardwareTransitioning())
+        return UiDiagGate::Bw16Busy;
+    const auto power = Crabit::Bw16Power::availability();
+    if (power == Crabit::Bw16Power::Availability::Unreadable) return UiDiagGate::Bw16PowerUnreadable;
+    if (power != Crabit::Bw16Power::Availability::Off) return UiDiagGate::Bw16Busy;
+    return SysPower::prepareDiagnosticUi() ? UiDiagGate::Ready : UiDiagGate::DisplayUnavailable;
+}
+#if CRABIT_SDK_CDC_INPUT
+// Stable diagnostic tags. Zero is neither an identified page nor A5 evidence.
+uint32_t menuPageOwner(const WindowManager& window) {
+    auto* owner = const_cast<Application*>(window.getPageOwner());
+    const char* name = owner ? owner->getAppName() : nullptr;
+    if (!name) return 0;
+    if (strcmp(name, "CLOCK") == 0) return 1;
+    if (strcmp(name, "LAUNCHER") == 0) return 2;
+    if (strcmp(name, "FLDR_DEV") == 0) return 3;
+    if (strcmp(name, "TIMER") == 0) return 4;
+    if (strcmp(name, "REFLEX") == 0) return 5;
+    if (strcmp(name, "BLE_LINK") == 0) return 6;
+    return 0;
+}
+#endif
+}
+#endif
 #include "../../../shared/companion_probe.h"
 #if CRABIT_QMI_RUN_PROBE
 #include "qmi_run.h"
@@ -102,6 +157,11 @@ private:
     uint8_t* pool_ptr = nullptr;
     Block* freeList = nullptr;
 
+#if CRABIT_SDK_VERIFY
+    size_t freePayload = 0;
+    size_t minFreePayload = 0;
+#endif
+
 #if CRABIT_UI_ALLOC_DIAG
     unsigned diagnosticStage = 0;
     struct Snapshot {
@@ -155,6 +215,25 @@ private:
     public:
     FreeRTOSMemoryAdapter() {}
 
+#if CRABIT_SDK_VERIFY
+    Crabit::SdkRuntimeProof::MemorySample sampleMemory(bool beginSession) {
+        Crabit::SdkRuntimeProof::MemorySample sample{};
+        if (beginSession) minFreePayload = freePayload;
+        for (const Block* b = freeList; b; b = b->next) {
+            if (!b->used) {
+                sample.ui_free += b->size;
+                if (b->size > sample.ui_largest)
+                    sample.ui_largest = b->size;
+            }
+        }
+        sample.rtos_free = xPortGetFreeHeapSize();
+        sample.rtos_min = xPortGetMinimumEverFreeHeapSize();
+        sample.stack_min = uxTaskGetStackHighWaterMark(nullptr) * sizeof(StackType_t);
+        sample.ui_min = minFreePayload;
+        return sample;
+    }
+#endif
+
 #if CRABIT_UI_ALLOC_DIAG
     void checkpoint(unsigned stage) {
         diagnosticStage = stage;
@@ -189,6 +268,9 @@ private:
             freeList->size = POOL_SIZE - sizeof(Block);
             freeList->next = nullptr;
             freeList->used = false;
+#if CRABIT_SDK_VERIFY
+            freePayload = minFreePayload = freeList->size;
+#endif
             USB_LOG("✅ [MEM] UI Pool Allocated: %uB at %p\r\n", (unsigned)POOL_SIZE, pool_ptr);
         } else {
             USB_LOG("❌ [MEM] UI Pool Allocation FAILED!\r\n");
@@ -213,8 +295,15 @@ private:
                     nextB->used = false;
                     curr->size = size;
                     curr->next = nextB;
+#if CRABIT_SDK_VERIFY
+                    freePayload -= sizeof(Block);
+#endif
                 }
                 curr->used = true;
+#if CRABIT_SDK_VERIFY
+                freePayload -= curr->size;
+                if (freePayload < minFreePayload) minFreePayload = freePayload;
+#endif
                 return (uint8_t*)curr + sizeof(Block);
             }
             curr = curr->next;
@@ -228,6 +317,9 @@ private:
     void free(void* ptr) override {
         if (!ptr || !pool_ptr || (uint8_t*)ptr < pool_ptr || (uint8_t*)ptr >= pool_ptr + POOL_SIZE) return;
         Block* b = (Block*)((uint8_t*)ptr - sizeof(Block));
+#if CRABIT_SDK_VERIFY
+        if (b->used) freePayload += b->size;
+#endif
         b->used = false;
         coalesce();
     }
@@ -237,6 +329,9 @@ private:
         while (curr && curr->next) {
             if (!curr->used && !curr->next->used) {
                 curr->size += sizeof(Block) + curr->next->size;
+#if CRABIT_SDK_VERIFY
+                freePayload += sizeof(Block);
+#endif
                 curr->next = curr->next->next;
                 continue;
             }
@@ -246,6 +341,11 @@ private:
 };
 
 static FreeRTOSMemoryAdapter g_rtos_allocator;
+#if CRABIT_SDK_VERIFY
+Crabit::SdkRuntimeProof::MemorySample Crabit::SdkRuntimeProof::sampleUiMemory(bool beginSession) {
+    return g_rtos_allocator.sampleMemory(beginSession);
+}
+#endif
 #if CRABIT_UI_ALLOC_DIAG
 extern "C" void STM32_UiPoolCheckpoint(unsigned stage) {
     g_rtos_allocator.checkpoint(stage);
@@ -260,6 +360,11 @@ extern "C" void NanoUI_InitAllocator(void) {
 void NanoUI_MainLoop(void) {
     Board::init();
     Board::startTasks();
+#if CRABIT_SDK_VERIFY
+    // Development only: the proof binds read-only observers; it starts nothing
+    // until one CDC request arrives.
+    Crabit::SdkRuntimeProof::installStm32Port();
+#endif
 
     while(1) {
         Health::beat(Health::Task::Ui);
@@ -296,17 +401,114 @@ void NanoUI_MainLoop(void) {
             // display may sleep. Never touch OLED while BW16 owns the UI.
             if (!Crabit::amebaSessionActive()) SysPower::tick();
             Crabit::CompanionBle::tick();
+#if CRABIT_STM32_USB_DFU_CONTROL
+            CrabitDfu_Poll();
+#endif
+#if CRABIT_BW16_USB_BRIDGE_CONTROL
+            BW16_UsbBridgePoll();
+#endif
+#if CRABIT_MANAGED_PREFLASH_STOP
+            // Development-only: answer one host pre-flash BLE stop request after
+            // the companion tick, so an accepted stop starts on the next pass.
+            PreflashBleStop_Poll();
+#endif
             if (!Crabit::amebaTransitionActive()) {
                 // A producer must not keep this UI/I2C iteration alive forever.
                 // Outside AMEBA preserve the existing drain-to-empty behavior.
                 EventBus::processPending((Crabit::amebaSessionActive() || Crabit::CompanionBle::active())
                     ? 3 : static_cast<size_t>(-1));
             }
+#if CRABIT_SDK_VERIFY
+            // Development only: one bounded, CDC-driven proof session. It runs
+            // before the normal App tick/draw so an injected UIEvent is handled
+            // by the same Widget path and its repaint lands in this iteration.
+            Crabit::SdkRuntimeProof::tick(wm);
+#endif
+         }
+#if CRABIT_DIAG_UI_START
+        // Consume only in the UI owner, after the other USB control pollers.
+        // Start only from the clock root; an ordinary screen-off can be restored.
+        if (uint32_t token = 0; CrabitUsb_DiagTakeUiStart(&token)) {
+            const auto gate = prepareDiagnosticUi(i2c_locked, wm);
+            if (gate == UiDiagGate::Ready) {
+                AppManager::launch(new CyberLinkApp(token));
+            } else {
+                Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiDiagRequest, 0, token,
+                                              static_cast<uint32_t>(gate));
+            }
         }
-        if (SysPower::isActive()) {
+#endif
+#if CRABIT_SDK_CDC_INPUT
+        if (uint32_t token = 0; CrabitUsb_DiagTakeBw16Start(&token)) {
+            const auto gate = prepareDiagnosticUi(i2c_locked, wm);
+            if (gate == UiDiagGate::Ready && CrabitUsb_DiagBw16SessionValid(token)) {
+                AppManager::launch(new CyberLinkApp(token, CyberLinkApp::Diagnostic::Interactive));
+            } else {
+                CrabitUsb_DiagEndBw16Session(token);
+                Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiDiagRequest, 0, token,
+                    static_cast<uint32_t>(gate == UiDiagGate::Ready ? UiDiagGate::UsbUnavailable : gate));
+            }
+        }
+#endif
+#if CRABIT_SDK_CDC_INPUT
+        // A bounded menu session may start from the ordinary screen-off state.
+        // Reuse the same gated diagnostic wake the other CDC owners use, with
+        // the same BW16-owner refusals; keys stay queued until it is active.
+        // The refusal is recorded once per distinct gate, never per iteration.
+        static uint32_t menu_gate = 0xFFFFFFFFu;
+        if (CrabitUsb_DiagUiSessionValid() && (g_coproc_active || Crabit::amebaSessionActive())) {
+            const uint32_t token = CrabitUsb_DiagUiSessionToken();
+            CrabitUsb_DiagEndUiSession(token);
+            Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiDiagRequest, 0, token,
+                                           static_cast<uint32_t>(UiDiagGate::Bw16Busy));
+        }
+        if (CrabitUsb_DiagUiSessionValid()) {
+            if (!SysPower::isActive()) {
+                const auto gate = prepareDiagnosticUi(i2c_locked, wm);
+                if (gate != UiDiagGate::Ready) {
+                    const uint32_t code = static_cast<uint32_t>(gate);
+                    if (code != menu_gate) {
+                        menu_gate = code;
+                        Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiDiagRequest, 0,
+                            CrabitUsb_DiagUiSessionToken(), code);
+                    }
+                } else {
+                    menu_gate = 0xFFFFFFFFu;
+                }
+            } else {
+                menu_gate = 0xFFFFFFFFu;
+            }
+        } else {
+            menu_gate = 0xFFFFFFFFu;
+        }
+#endif
+         if (SysPower::isActive()) {
             if (i2c_locked) {
                 const bool frame_owned_input = AppManager::frameAppActive();
                 AppManager::tick();
+#if CRABIT_SDK_CDC_INPUT
+                // Bounded menu key for the A5 bench: same UI task, same WM event
+                // path as a physical button. Never a GPIO hold or an escape, and
+                // only while a normal page (not a FRAME app) owns input.
+                uint8_t diag_key = CRABIT_BW16_KEY_NONE;
+                if (!g_coproc_active && !Crabit::amebaSessionActive() &&
+                    !frame_owned_input && !AppManager::frameAppActive() &&
+                    CrabitUsb_DiagTakeUiKey(&diag_key) != CRABIT_BW16_KEY_NONE) {
+                    // A physical press resets the screen-off timer; an injected
+                    // key must do the same or the panel sleeps mid-sequence.
+                    SysPower::feed();
+                    Event injected{};
+                    injected.type =
+                        diag_key == CRABIT_BW16_KEY_UP ? EVT_UP :
+                        diag_key == CRABIT_BW16_KEY_DOWN ? EVT_DOWN :
+                        diag_key == CRABIT_BW16_KEY_OK ? EVT_OK : EVT_BACK;
+                    wm.dispatchEvent(injected);
+                    // b = post-dispatch owner in bits 8+, page depth in bits 0–7.
+                    Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiKey, 0,
+                                                   diag_key, (menuPageOwner(wm) << 8) |
+                                                                 wm.getStackSize());
+                }
+#endif
                 // A FRAME app owns its raw input; never poll it again via WM.
                 if (!frame_owned_input && !AppManager::frameAppActive()) wm.update();
                 I2cBus::unlock();
@@ -316,6 +518,30 @@ void NanoUI_MainLoop(void) {
                 wm.drawFrame(); 
 #if CRABIT_UI_ALLOC_DIAG
                 g_rtos_allocator.completedFrame();
+#endif
+#if CRABIT_SDK_CDC_INPUT
+                // Bounded STM32 frame evidence: one digest per changed panel, at
+                // most every 200 ms, in the same trace history the host drains.
+                static uint32_t panel_ms = 0, panel_digest = 0, panel_owner = 0;
+                static bool panel_seen = false;
+                const uint32_t panel_now = HAL_GetTick();
+                if (panel_now - panel_ms >= 200U) {
+                    const uint8_t* pixels = oled.pixels();
+                    uint32_t digest = 2166136261u;
+                    for (int i = 0; i < 1024; ++i) {
+                        digest ^= pixels[i];
+                        digest *= 16777619u;
+                    }
+                    const uint32_t owner = menuPageOwner(wm);
+                    if (!panel_seen || digest != panel_digest || owner != panel_owner) {
+                        Crabit::CompanionTrace::record(Crabit::CompanionTrace::UiFrame, 0, owner,
+                                                       digest);
+                        panel_digest = digest;
+                        panel_owner = owner;
+                        panel_seen = true;
+                    }
+                    panel_ms = panel_now;
+                }
 #endif
             }
             // Keep the AMEBA app's 5ms scheduling opportunity, not 16ms/32ms

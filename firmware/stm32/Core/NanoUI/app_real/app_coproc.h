@@ -9,15 +9,14 @@
 #include "display.h"
 #include "uart_task.h"
 #include <string.h>
-#include <stdio.h> 
+#include <stdio.h>
 #include "FreeRTOS.h"
 #include "task.h"
-#include "global_store.h" 
-#include "event_bus.h" 
+#include "global_store.h"
+#include "event_bus.h"
 #include "axp2101.h"
-#include "bw16_voltage_config.h"
 
-extern volatile bool g_coproc_active; 
+extern volatile bool g_coproc_active;
 
 
 inline void BW16_SetPower(bool enable) {
@@ -39,9 +38,7 @@ inline void BW16_SetBusConnect(bool connect) {
 }
 
 inline void BW16_EnablePowerDomain() {
-    // Only the saved 3.0/3.1/3.2 V target reaches the PMU; the boot order,
-    // delays and enable call remain exactly as before.
-    AXP2101_SetDC3Voltage(Crabit::Bw16Voltage::targetMv());
+    AXP2101_SetDC3Voltage(3100);
     AXP2101_SetDC3Enable(true);
 }
 
@@ -73,17 +70,17 @@ inline void BW16_NormalBoot() {
 
     BW16_PrimeBootState();
     BW16_SetBusConnect(true);
-    BW16_SetPower(false);  
+    BW16_SetPower(false);
     BW16_EnablePowerDomain();
-    vTaskDelay(pdMS_TO_TICKS(150));        
-    Uart::configure(); 
-    BW16_SetPower(true);   
+    vTaskDelay(pdMS_TO_TICKS(150));
+    Uart::configure();
+    BW16_SetPower(true);
 }
 
 class CoprocTerminalApp : public Application {
 private:
-    const char* mode_command; 
-    bool is_ui_mode; 
+    const char* mode_command;
+    bool is_ui_mode;
 
     const char* bleStatusLabel() const {
         if (strcmp(mode_command, "BLE") != 0) return "";
@@ -98,24 +95,24 @@ public:
     CoprocTerminalApp(const char* cmd) : mode_command(cmd) {
         is_ui_mode = (strcmp(mode_command, "UI") == 0);
     }
-    
+
     const char* getAppName() override { return "BW16_DEBUG"; }
     AppMode getMode() override { return APP_MODE_EXCLUSIVE; }
 
     void runExclusive(Canvas* canvas, InputDriver* input) override {
         bool running = true;
-        int state = 0; 
-        uint32_t state1_start_time = 0; 
+        int state = 0;
+        uint32_t state1_start_time = 0;
         uint32_t anim_timer = 0;
-        int dot_cnt = 0; 
+        int dot_cnt = 0;
         int force_quit_cnt = 0;
         uint32_t last_back_press = 0;
 
         while (running) {
             if (state == 0) {
                 canvas->clear(); canvas->drawRoundRect(4, 16, 120, 32, 4, C_WHITE);
-                canvas->drawText(10, 28, "1. PWR ON BW16...", 1); canvas->display(); 
-                BW16_NormalBoot(); 
+                canvas->drawText(10, 28, "1. PWR ON BW16...", 1); canvas->display();
+                BW16_NormalBoot();
                 state = 1; state1_start_time = HAL_GetTick(); anim_timer = HAL_GetTick();
             }
             else if (state == 1) {
@@ -126,43 +123,43 @@ public:
                     if (dot_cnt == 1) canvas->drawText(10, 28, "2. AWAIT READY.", 1);
                     if (dot_cnt == 2) canvas->drawText(10, 28, "2. AWAIT READY..", 1);
                     if (dot_cnt == 3) canvas->drawText(10, 28, "2. AWAIT READY...", 1);
-                    canvas->display(); 
+                    canvas->display();
                 }
                 if (HAL_GetTick() - state1_start_time > 1200) { state = 2; }
             }
             else if (state == 2) {
                 canvas->clear(); canvas->drawRoundRect(4, 16, 120, 32, 4, C_WHITE);
-                
+
                 if (is_ui_mode) {
-                    canvas->drawText(10, 28, "3. HANDING OVER!", 1); canvas->display(); 
-                    vTaskDelay(pdMS_TO_TICKS(150)); 
-                    canvas->clear(); canvas->display(); 
-                    Display::releaseBus(); 
-                    g_coproc_active = true; 
+                    canvas->drawText(10, 28, "3. HANDING OVER!", 1); canvas->display();
+                    vTaskDelay(pdMS_TO_TICKS(150));
+                    canvas->clear(); canvas->display();
+                    Display::releaseBus();
+                    g_coproc_active = true;
                 } else {
-                    canvas->drawText(10, 28, "3. MODE ACTIVE!", 1); canvas->display(); 
+                    canvas->drawText(10, 28, "3. MODE ACTIVE!", 1); canvas->display();
                 }
 
-                CrabitLink::send(Topics::SysMode, mode_command); 
-                vTaskDelay(pdMS_TO_TICKS(150)); 
-                state = 3; 
+                CrabitLink::send(Topics::SysMode, mode_command);
+                vTaskDelay(pdMS_TO_TICKS(150));
+                state = 3;
             }
             else if (state == 3) {
                 UIEvent e = input->poll();
                 if (e.type != EVT_NONE) {
-                    if (is_ui_mode) { 
+                    if (is_ui_mode) {
                         if (e.type == EVT_UP) CrabitLink::send(Topics::SysBtn, "UP");
                         else if (e.type == EVT_DOWN) CrabitLink::send(Topics::SysBtn, "DOWN");
                         else if (e.type == EVT_OK) CrabitLink::send(Topics::SysBtn, "OK");
                     }
-                    
+
                     if (e.type == EVT_BACK) {
                         if (is_ui_mode) CrabitLink::send(Topics::SysBtn, "BACK");
-                        
+
                         uint32_t now = HAL_GetTick();
-                        if (now - last_back_press < 600) { 
+                        if (now - last_back_press < 600) {
                             force_quit_cnt++;
-                            if (force_quit_cnt >= 3) { state = 4; } 
+                            if (force_quit_cnt >= 3) { state = 4; }
                         } else force_quit_cnt = 1;
                         last_back_press = now;
                     }
@@ -170,7 +167,7 @@ public:
 
                 static uint32_t last_sensor_sync = 0;
                 uint32_t now = HAL_GetTick();
-                if (now - last_sensor_sync > 33) { 
+                if (now - last_sensor_sync > 33) {
                     last_sensor_sync = now;
                     float ax = 0, ay = 0, az = 0; int dx = 0, dy = 0, lift = 1, bat = 0;
                     NanoUI::Sensor* imu = NanoUI::SensorManager::getInstance().getSensor("QMI8658");
@@ -179,8 +176,8 @@ public:
                     if (pat) { auto* pdata = static_cast<const NanoUI::SensorDataOptical*>(pat->getData()); dx = pdata->dx; dy = pdata->dy; lift = pdata->lifted ? 1 : 0; }
                     NanoUI::Sensor* batt = NanoUI::SensorManager::getInstance().getSensor("BATTERY");
                     if (batt) { auto* bdata = static_cast<const NanoUI::SensorDataBattery*>(batt->getData()); bat = bdata->percent; }
-                    
-                    char val_buf[64]; 
+
+                    char val_buf[64];
                     snprintf(val_buf, sizeof(val_buf), "%d,%d,%d|%d,%d,%d|%d", (int)(ax*100), (int)(ay*100), (int)(az*100), dx, dy, lift, bat);
                     CrabitLink::send(Topics::SysSns, val_buf);
                 }
@@ -188,24 +185,24 @@ public:
                 if (!is_ui_mode) {
                     canvas->clear();
                     canvas->drawRoundRect(2, 2, 124, 60, 4, C_WHITE);
-                    
+
                     char title_buf[32];
                     snprintf(title_buf, sizeof(title_buf), "%s ACTIVE & RUNNING", mode_command);
                     canvas->drawText(8, 10, title_buf, 1);
-                    
+
                     char stat_buf[32];
                     snprintf(stat_buf, sizeof(stat_buf), "R:%lu E:%lu", Uart::rxEvents(), Uart::rxErrors());
                     canvas->drawText(10, 26, stat_buf, 1);
 
                     canvas->drawText(10, 36, bleStatusLabel(), 1);
-                    
+
                     canvas->drawText(10, 50, "Press BACKx3 to Exit", 1);
                     canvas->display();
                 }
             }
             else if (state == 4) {
                 BW16_ForceOff();
-                vTaskDelay(pdMS_TO_TICKS(250)); 
+                vTaskDelay(pdMS_TO_TICKS(250));
                 state = 5;
             }
             else if (state == 5) {
@@ -214,21 +211,21 @@ public:
                     vTaskDelay(pdMS_TO_TICKS(5));
                     Display::finishClaim();
                     vTaskDelay(pdMS_TO_TICKS(50));
-                    g_coproc_active = false; 
+                    g_coproc_active = false;
                 }
 
                 canvas->clear();
                 canvas->drawRoundRect(4, 16, 120, 32, 4, C_WHITE);
                 canvas->drawText(10, 28, "STM32 RECOVERED!", 1);
-                canvas->display(); 
-                
-                vTaskDelay(pdMS_TO_TICKS(800)); 
-                if (WindowManager::instance) WindowManager::instance->markDirty(); 
+                canvas->display();
+
+                vTaskDelay(pdMS_TO_TICKS(800));
+                if (WindowManager::instance) WindowManager::instance->markDirty();
                 running = false;
             }
-            vTaskDelay(pdMS_TO_TICKS(16)); 
+            vTaskDelay(pdMS_TO_TICKS(16));
         }
-        AppManager::exitCurrentApp(); 
+        AppManager::exitCurrentApp();
     }
 };
 
@@ -246,7 +243,7 @@ private:
         col_items.push_back(new SizedBox(0, 4));
         col_items.push_back(new Text(title, 1));
         col_items.push_back(new Spacer());
-        
+
         NanoUI::EmbeddedVector<Widget*> row_items;
         row_items.push_back(new Spacer());
         row_items.push_back(new Column(col_items));
@@ -265,15 +262,15 @@ public:
 
         NanoUI::EmbeddedVector<Widget*> root_col;
         root_col.push_back(new SizedBox(0, 4));
-        
+
         NanoUI::EmbeddedVector<Widget*> title_row;
         title_row.push_back(new Spacer());
         title_row.push_back(new Text("[ BW16 DEBUG ]", 1));
         title_row.push_back(new Spacer());
         root_col.push_back(new Row(title_row));
-        
+
         root_col.push_back(new SizedBox(0, 6));
-        
+
         NanoUITitleList empty_titles;
         root_col.push_back(new Carousel(carousel_items, empty_titles, 10));
         root_col.push_back(new Spacer());

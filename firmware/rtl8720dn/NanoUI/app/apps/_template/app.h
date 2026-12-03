@@ -3,7 +3,6 @@
 
 // Copied from apps/_template/app.h. Keep the include depth for
 // apps/<category>/<id>/app.h; adjust only if the package moves.
-// Register the class once in app/arduboy30_registry.h; no app.json is needed.
 #include "../../../../src/NanoUI.h"
 
 class ExampleApp : public Application {

@@ -1,5 +1,6 @@
 import 'package:crabit_watch_app/core/managers/ble_manager.dart';
 import 'package:flutter/foundation.dart';
+import 'usb_script_protocol.dart';
 
 const String usbDeviceTopic = 'app/usb';
 
@@ -143,11 +144,53 @@ abstract interface class UsbDeviceGateway {
   Future<UsbDeviceReply> request(String command);
 }
 
-class BleUsbDeviceGateway implements UsbDeviceGateway {
+abstract interface class SessionUsbDeviceGateway {
+  int get sessionRevision;
+  int? get readyEpoch;
+  UsbKeyboardCapability get keyboardCapability;
+  Future<UsbKeyboardCapability> discoverKeyboardCapability();
+}
+
+class BleUsbDeviceGateway implements UsbDeviceGateway, SessionUsbDeviceGateway {
   BleUsbDeviceGateway({BleManager? manager})
       : _manager = manager ?? BleManager();
 
   final BleManager _manager;
+  int? _capabilityEpoch;
+  UsbKeyboardCapability _capability = UsbKeyboardCapability.legacy;
+
+  @override
+  int? get readyEpoch => isProductReady ? _manager.connectionEpoch : null;
+  @override
+  int get sessionRevision => _manager.connectionEpoch;
+
+  @override
+  UsbKeyboardCapability get keyboardCapability =>
+      readyEpoch != null && readyEpoch == _capabilityEpoch
+          ? _capability
+          : UsbKeyboardCapability.legacy;
+
+  @override
+  Future<UsbKeyboardCapability> discoverKeyboardCapability() async {
+    final epoch = readyEpoch;
+    if (epoch == null) throw StateError('需要已验证的 Crabit 产品连接。');
+    if (_capabilityEpoch == epoch) return _capability;
+    var capability = UsbKeyboardCapability.legacy;
+    try {
+      final event = await _manager.requestDeviceChecked(
+          usbDeviceTopic, 'capabilities');
+      if (event.topic == usbDeviceTopic &&
+          event.value == 'keyboard=standard-v1') {
+        capability = UsbKeyboardCapability.standardV1;
+      }
+    } on Object {
+      if (readyEpoch != epoch) rethrow;
+    }
+    if (readyEpoch != epoch) throw StateError('设备连接已改变。');
+    _capabilityEpoch = epoch;
+    _capability = capability;
+    return capability;
+  }
 
   @override
   bool get isProductReady => _manager.isProductReady;

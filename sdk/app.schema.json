@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://crabit.invalid/sdk/app.schema.json",
+  "title": "Crabit App SDK app.json (schema 1, and opt-in schema 2)",
+  "type": "object",
+  "required": ["schema_version", "id"],
+  "properties": {
+    "schema_version": {
+      "enum": [1, 2],
+      "description": "1 keeps the original v0.1 semantics; 2 opts into explicit SDK API, target contract and capability declarations."
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]{0,47}$",
+      "description": "Stable lower-case app identifier, unique within one build."
+    },
+    "title": {
+      "type": "string",
+      "description": "Optional human-readable title used by tooling; the firmware menu entry is fixed as SDK APP."
+    },
+    "description": {
+      "type": "string"
+    },
+    "header": {
+      "const": "app.h",
+      "description": "Optional compatibility field. Every schema requires a header named app.h next to app.json."
+    },
+    "sdk_api": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$",
+      "description": "Schema 2 only: the SDK API version the App was written for, for example \"0.1\". The major version must match and the minor version may not be newer than the SDK."
+    },
+    "targets": {
+      "type": "object",
+      "description": "Schema 2 only: target firmware names mapped to the firmware contract version they must provide.",
+      "minProperties": 1,
+      "propertyNames": {
+        "enum": ["bw16-experience", "stm32-watch"]
+      },
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^(0|[1-9][0-9]*)$"
+      }
+    },
+    "requires": {
+      "type": "array",
+      "description": "Schema 2 only: capability tokens the App needs on every declared target. Default is an empty list.",
+      "uniqueItems": true,
+      "items": {
+        "enum": ["clock", "input", "phone.read", "sensors.read", "ui"]
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema_version": {
+            "const": 2
+          }
+        },
+        "required": ["schema_version"]
+      },
+      "then": {
+        "required": ["sdk_api", "targets"]
+      }
+    }
+  ],
+  "additionalProperties": true
+}

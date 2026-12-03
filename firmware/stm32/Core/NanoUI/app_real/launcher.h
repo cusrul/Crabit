@@ -1,8 +1,11 @@
 #ifndef APP_LAUNCHER_H
-#define APP_LAUNCHER_H 
+#define APP_LAUNCHER_H
 
 #include "NanoUI/NanoUI.h"
 #include "NanoUI/nanoui_assets.h"
+#if defined(CRABIT_SDK_APP)
+#include "crabit_sdk_app_launch.h"
+#endif
 #if defined(NANOUI_SIMULATOR)
 #include "simulator_product_apps.h"
 #else
@@ -13,9 +16,9 @@
 #include "app_battery.h"
 #include "app_sysinfo.h"
 #include "app_time_set.h"
-#include "app_settings.h" 
+#include "app_settings.h"
 #include "app_coproc.h"
-#include "app_cyber_link.h" 
+#include "app_cyber_link.h"
 #include "app_ble_link.h"
 #include "app_weather.h"
 #include "app_audio_settings.h"
@@ -131,6 +134,12 @@ public:
                 if (Crabit::CompanionBle::active()) { Popup::showToast("STOP BLE FIRST"); return; }
                 AppManager::launch(new FlashApp());
             }},
+#if defined(CRABIT_SDK_APP)
+            {icon_term, "SDK APP", []() {
+                if (!crabit::sdk::internal::launchSelectedApp())
+                    Popup::showToast("SDK APP FAILED");
+            }},
+#endif
             // Legacy BLE/Wi-Fi/UART test terminals, source retained.
             // {icon_link, "协处理器", []() {
             //     if (Crabit::CompanionBle::active()) { Popup::showToast("STOP BLE FIRST"); return; }
@@ -171,6 +180,11 @@ public:
             {icon_folder_real, "传感器",   []() { AppManager::launch(new FolderSensorsApp()); }},
             {icon_folder_real, "系统设置", []() { AppManager::launch(new FolderSystemApp()); }},
             {icon_term,   "开发工具", []() { AppManager::launch(new FolderToolsApp()); }},
+#if CRABIT_SDK_CDC_INPUT && !defined(CRABIT_SDK_APP) && !defined(NANOUI_SIMULATOR)
+            // No-App bench only: exercise the ordinary BLE owner through its
+            // existing page without injecting a GPIO hold or bypassing gates.
+            {icon_link, "BLE LINK", []() { AppManager::launch(new BleLinkApp()); }},
+#endif
         }, "launcher_main");
     }
 };

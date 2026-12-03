@@ -134,9 +134,15 @@ class RenderCarousel : public RenderObject {
             scrollAnim.set(targetScrollX);
         }
 
-        float currentScrollX = scrollAnim.update();
-        if (!scrollAnim.isStable() && WindowManager::instance)
+        scrollAnim.update();
+        // Paint the same endpoint as a rebuilt carousel before stopping redraws.
+        if (scrollAnim.isStable()) {
+            if (scrollAnim.value != targetScrollX)
+                scrollAnim.jumpTo(targetScrollX);
+        } else if (WindowManager::instance) {
             WindowManager::instance->markDirty();
+        }
+        const float currentScrollX = scrollAnim.value;
 
         ScopedClip clip(canvas, {absPos.x, absPos.y,
                                  NanoCoordinate(static_cast<int32_t>(absPos.x) + size.width),

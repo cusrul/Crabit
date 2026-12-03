@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import '../../../core/battery/battery_history_controller.dart';
 import '../../../core/device/device_center_controller.dart';
@@ -11,12 +12,8 @@ import '../../widgets/battery_history_panel.dart';
 import '../../widgets/device_reading_card.dart';
 import '../../widgets/watch_preview_stage.dart';
 import '../../widgets/watch_viewport.dart';
-import '../ble/sniffer_page.dart';
 import '../misc/transport_diagnostics_page.dart';
-import '../settings/settings_page.dart';
-import '../tools/badusb_page.dart';
-import '../weather/weather_page.dart';
-import 'watch_3d_page.dart';
+import 'local_sdk_preview_page.dart';
 
 typedef WatchViewportBuilder = Widget Function(
     BuildContext context, bool active, bool inspect);
@@ -25,12 +22,10 @@ class DashboardPage extends StatefulWidget {
   const DashboardPage(
       {super.key,
       this.controller,
-      this.onNavigate,
       this.previewBuilder,
       this.batteryController});
   final BatteryHistoryController? batteryController;
   final DeviceCenterController? controller;
-  final ValueChanged<int>? onNavigate;
   final WatchViewportBuilder? previewBuilder;
   @override
   State<DashboardPage> createState() => _DashboardPageState();
@@ -131,19 +126,6 @@ class _DashboardPageState extends State<DashboardPage> {
     }
   }
 
-  void _navigate(int index) {
-    if (widget.onNavigate case final callback?) {
-      callback(index);
-    } else {
-      unawaited(_open(switch (index) {
-        1 => const BadUsbPage(),
-        2 => const SnifferPage(),
-        5 => const WeatherPage(),
-        _ => const SettingsPage()
-      }));
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     _measure();
@@ -162,6 +144,15 @@ class _DashboardPageState extends State<DashboardPage> {
                       icon: const Icon(Icons.arrow_back))
                   : null,
               actions: [
+                if (!_expanded &&
+                    (Platform.isWindows ||
+                        (Platform.isAndroid && kDebugMode)) &&
+                    const bool.fromEnvironment('CRABIT_LOCAL_SDK_PREVIEW'))
+                  TextButton(
+                    onPressed: () =>
+                        unawaited(_open(const LocalSdkPreviewPage())),
+                    child: const Text('SDK 试玩'),
+                  ),
                 if (!_expanded)
                   ListenableBuilder(
                       listenable: _controller,
@@ -173,13 +164,12 @@ class _DashboardPageState extends State<DashboardPage> {
                                     _controller.disconnecting)) {
                               return;
                             }
-                            unawaited(_open(value == 'model'
-                                ? const Watch3DPage()
-                                : const TransportDiagnosticsPage()));
+                            if (value == 'diagnostics') {
+                              unawaited(
+                                  _open(const TransportDiagnosticsPage()));
+                            }
                           },
                           itemBuilder: (_) => [
-                                const PopupMenuItem(
-                                    value: 'model', child: Text('查看模型')),
                                 PopupMenuItem(
                                     enabled: !_controller.busy &&
                                         !_controller.disconnecting,
@@ -202,8 +192,10 @@ class _DashboardPageState extends State<DashboardPage> {
     final width = math.min(1100.0, bounds.maxWidth - padding * 2);
     final wide = !_expanded && width >= 760 && scale <= 1.3;
     final stageWidth = wide ? width - 332 : width;
+    // The model camera frames by height, so a tall narrow stage clips the
+    // case on both sides. Cap the height against the width when expanded.
     final stageHeight = _expanded
-        ? math.max(240.0, bounds.maxHeight - padding * 2)
+        ? math.max(240.0, math.min(bounds.maxHeight - padding * 2, width * 1.2))
         : wide
             ? 440.0
             : 340.0;
@@ -221,69 +213,77 @@ class _DashboardPageState extends State<DashboardPage> {
         child: Center(
             child: SizedBox(
                 width: width,
-                child: Padding(
-                    padding: EdgeInsets.symmetric(vertical: padding),
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Offstage(
-                              offstage: _expanded,
-                              child: Padding(
-                                  padding: const EdgeInsets.only(bottom: 24),
-                                  child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text('我的 Crabit',
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .headlineLarge),
-                                        const SizedBox(height: 6),
-                                        const Text('体验手表界面，或连接设备查看真实状态。'),
-                                      ]))),
-                          // A single Flex retains the viewport element across column/row/fullscreen.
-                          Flex(
-                              direction: wide ? Axis.horizontal : Axis.vertical,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                SizedBox(
-                                    key: _previewKey,
-                                    width: stageWidth,
-                                    height: stageHeight,
-                                    child: WatchPreviewStage(
-                                        interactive: Platform.isWindows,
-                                        expanded: _expanded,
-                                        onExpand: _toggleExpanded,
-                                        child: viewport)),
-                                Offstage(
-                                    offstage: _expanded,
-                                    child: SizedBox(
-                                        width: wide ? 32 : 0,
-                                        height: wide ? 0 : 24)),
-                                Offstage(
-                                    offstage: _expanded,
-                                    child: SizedBox(
-                                        width: wide ? 300 : width,
-                                        child: ListenableBuilder(
-                                            listenable: _controller,
-                                            builder: (context, child) =>
-                                                DeviceConnectionPanel(
-                                                    controller: _controller)))),
-                              ]),
-                          Offstage(offstage: _expanded, child: _features(wide)),
-                        ])))));
+                child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                        minHeight: _expanded ? bounds.maxHeight : 0),
+                    child: Padding(
+                        padding: EdgeInsets.symmetric(vertical: padding),
+                        child: Column(
+                            mainAxisAlignment: _expanded
+                                ? MainAxisAlignment.center
+                                : MainAxisAlignment.start,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Offstage(
+                                  offstage: _expanded,
+                                  child: Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 24),
+                                      child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text('我的 Crabit',
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .headlineLarge),
+                                            const SizedBox(height: 6),
+                                            const Text('体验手表界面，或连接设备查看真实状态。'),
+                                          ]))),
+                              // A single Flex retains the viewport element across column/row/fullscreen.
+                              Flex(
+                                  direction:
+                                      wide ? Axis.horizontal : Axis.vertical,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    SizedBox(
+                                        key: _previewKey,
+                                        width: stageWidth,
+                                        height: stageHeight,
+                                        child: WatchPreviewStage(
+                                            // The local NanoUI port runs the same
+                                            // input path on both platforms.
+                                            interactive: Platform.isWindows ||
+                                                Platform.isAndroid,
+                                            expanded: _expanded,
+                                            onExpand: _toggleExpanded,
+                                            child: viewport)),
+                                    Offstage(
+                                        offstage: _expanded,
+                                        child: SizedBox(
+                                            width: wide ? 32 : 0,
+                                            height: wide ? 0 : 24)),
+                                    Offstage(
+                                        offstage: _expanded,
+                                        child: SizedBox(
+                                            width: wide ? 300 : width,
+                                            child: ListenableBuilder(
+                                                listenable: _controller,
+                                                builder: (context, child) =>
+                                                    DeviceConnectionPanel(
+                                                        controller:
+                                                            _controller)))),
+                                  ]),
+                              Offstage(
+                                  offstage: _expanded, child: _features(wide)),
+                            ]))))));
   }
 
   Widget _features(bool wide) =>
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        // The navigation already covers tools and settings, so the old row of
+        // four shortcut chips only repeated it.
         const SizedBox(height: 28),
-        Wrap(spacing: 12, runSpacing: 10, children: [
-          _shortcut('USB 工具', Icons.keyboard_outlined, 1),
-          _shortcut('无线功能', Icons.wifi_tethering_outlined, 2),
-          _shortcut('手表设置', Icons.tune, 3),
-          _shortcut('时间与天气', Icons.wb_cloudy_outlined, 5),
-        ]),
-        const SizedBox(height: 32),
         Text('设备读数', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 6),
         const Text('来自已连接的实体手表，按需读取。'),
@@ -341,11 +341,4 @@ class _DashboardPageState extends State<DashboardPage> {
             ]),
         const SizedBox(height: 20),
       ]);
-
-  Widget _shortcut(String label, IconData icon, int index) =>
-      OutlinedButton.icon(
-          key: ValueKey('device-shortcut-$index'),
-          onPressed: () => _navigate(index),
-          icon: Icon(icon, size: 18),
-          label: Text(label));
 }

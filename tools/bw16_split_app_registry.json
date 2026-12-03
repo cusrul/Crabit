@@ -1,0 +1,91 @@
+{
+  "$comment": "Explicit placement for ordinary BW16 Apps in the split builder. A new App defaults to the extension region; main is reserved for boot, system, wireless and writable-RAM owners. This table never adds a menu row.",
+  "schema": "crabit-bw16-split-app-registry-v1",
+  "default_placement": "extension",
+  "apps": [
+    {
+      "id": "launcher",
+      "class": "LauncherApp",
+      "placement": "main",
+      "reason": "boot and first-level menu"
+    },
+    {
+      "id": "ble-folder",
+      "class": "BleFolderApp",
+      "placement": "main",
+      "reason": "wireless menu"
+    },
+    {
+      "id": "system-folder",
+      "class": "SystemFolderApp",
+      "placement": "main",
+      "reason": "system menu"
+    },
+    {
+      "id": "wifi-tools",
+      "class": "WifiToolsMenuApp",
+      "placement": "main",
+      "reason": "wireless tools menu"
+    },
+    {
+      "id": "pair-diagnostic",
+      "class": "PairDiagApp",
+      "placement": "main",
+      "reason": "wireless pairing diagnostic"
+    },
+    {
+      "id": "ble-mouse",
+      "class": "AppBleMouse",
+      "placement": "main",
+      "reason": "wireless BLE owner"
+    },
+    {
+      "id": "ble-ppt",
+      "class": "AppBlePPT",
+      "placement": "main",
+      "reason": "wireless BLE owner"
+    },
+    {
+      "id": "ble-keyboard",
+      "class": "AppBleKbdTest",
+      "placement": "main",
+      "reason": "wireless BLE owner"
+    },
+    {
+      "id": "ble-spam",
+      "class": "AppBleSpam",
+      "placement": "main",
+      "reason": "wireless BLE owner"
+    },
+    {
+      "id": "ble-sync",
+      "class": "AppBleSync",
+      "placement": "main",
+      "reason": "wireless BLE owner"
+    },
+    {
+      "id": "wifi-sniffer",
+      "class": "AppWifiSniffer",
+      "placement": "main",
+      "reason": "wireless radio owner"
+    },
+    {
+      "id": "wifi-beacon",
+      "class": "AppWifiBeacon",
+      "placement": "main",
+      "reason": "wireless radio owner"
+    },
+    {
+      "id": "mac-radar",
+      "class": "AppMacRadar",
+      "placement": "main",
+      "reason": "wireless radio owner"
+    },
+    {
+      "id": "spectrum",
+      "class": "AppSpectrum",
+      "placement": "main",
+      "reason": "wireless radio owner"
+    }
+  ]
+}

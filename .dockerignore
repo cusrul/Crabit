@@ -1,0 +1,36 @@
+# Context for sdk/container/Dockerfile only. The image copies a fixed SDK
+# closure; the user App is mounted at runtime and is never baked in.
+.git
+**/.git
+**/__pycache__
+**/*.pyc
+**/build/
+**/CMakeFiles/
+**/CMakeCache.txt
+**/*.local
+**/.env
+**/*.env
+
+.ai/
+ai/
+apps/
+ci/
+examples/
+reference/
+tests/
+sdk/acceptance/
+sdk/examples/dashboard/
+sdk/examples/reflex/
+sdk/templates/
+sdk/tests/
+firmware/rtl8720dn/diagnostics/
+firmware/stm32/Core/NanoUI/assets/fonts/
+libraries/NanoUI/assets/
+libraries/NanoUI/docs/
+libraries/NanoUI/examples/
+libraries/NanoUI/experimental/
+libraries/NanoUI/integrations/
+libraries/NanoUI/ports/
+libraries/NanoUI/tests/
+libraries/NanoUI/tools/
+tools/tests/

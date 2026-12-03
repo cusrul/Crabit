@@ -3,8 +3,6 @@ import 'dart:convert';
 
 import 'package:crabit_watch_app/core/preview/nanoui_runtime.dart';
 import 'package:crabit_watch_app/core/preview/watch_preview_session.dart';
-import 'package:crabit_watch_app/core/preview/preview_live_data.dart';
-import 'package:crabit_watch_app/core/weather/weather_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -25,45 +23,26 @@ class _Runtime implements NanoUiRuntime {
   void dispose() => closed = true;
 }
 
-class _LiveRuntime extends _Runtime implements LiveNanoUiRuntime {
-  int clocks = 0;
-  final weather = <WeatherDay?>[];
-  @override
-  bool setLocalClock(DateTime localTime) {
-    clocks++;
-    return true;
-  }
-
-  @override
-  bool setWeather(WeatherDay? day, DateTime? fetchedAt) {
-    weather.add(day);
-    return true;
-  }
-}
-
-class _WeatherSource implements PreviewWeatherSource {
-  _WeatherSource(this.value);
-  final PreviewWeather value;
-  int loads = 0;
-  int closes = 0;
-  @override
-  String get label => '测试天气源';
-  @override
-  PreviewWeather? cached(DateTime now) => value;
-  @override
-  Future<PreviewWeather?> load(DateTime now) async {
-    loads++;
-    return value;
-  }
-
-  @override
-  void close() => closes++;
-}
-
 class _Assets extends CachingAssetBundle {
   @override
   Future<ByteData> load(String key) async =>
       ByteData.sublistView(Uint8List.fromList('asset:$key'.codeUnits));
+}
+
+class _Feed implements WatchPreviewFeed {
+  @override
+  bool interactive = true;
+  @override
+  int generation = 0;
+  Uint8List? frame;
+  final buttons = <(int, int)>[];
+
+  @override
+  Uint8List? copyFrame() =>
+      frame == null ? null : Uint8List.fromList(frame!);
+
+  @override
+  void button(int key, int pressed) => buttons.add((key, pressed));
 }
 
 void main() {
@@ -105,38 +84,6 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(runtime.steps, greaterThan(stoppedAt));
     expect(runtime.closed, isFalse);
-  });
-
-  test('live clock pauses/resumes and weather source is session scoped',
-      () async {
-    final runtime = _LiveRuntime();
-    final source = _WeatherSource(PreviewWeather(
-      WeatherDay(
-        date: DateTime(2026, 10, 25),
-        code: 63,
-        lowC: 19,
-        highC: 22.9,
-        rainProbability: 50,
-      ),
-      DateTime.utc(2026, 10, 25),
-    ));
-    final session = await WatchPreviewSession.open(
-      createRuntime: () => runtime,
-      weatherSource: source,
-      assets: _Assets(),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 40));
-    expect(runtime.clocks, 1);
-    expect(source.loads, 1);
-    expect(runtime.weather, hasLength(1));
-    session.pause();
-    await Future<void>.delayed(const Duration(milliseconds: 1050));
-    expect(runtime.clocks, 1);
-    expect(source.loads, 1);
-    session.resume();
-    expect(runtime.clocks, 2);
-    await session.close();
-    expect(source.closes, 1);
   });
   test('serves only session assets and exact packed frames', () async {
     final runtime = _Runtime();
@@ -189,8 +136,6 @@ void main() {
         createRuntime: () => runtime, assets: _Assets());
     session.button(2, 1);
     session.button(2, 1);
-    session.button(3, 1);
-    session.button(4, 1);
     session.button(9, 1);
     session.pause();
     session.button(2, 0);
@@ -203,5 +148,66 @@ void main() {
     session.button(2, 1);
     expect(runtime.closed, isTrue);
     expect(runtime.buttons, [(2, 1), (2, -1), (0, 1), (0, 0)]);
+  });
+
+  test('external feed routes only its latest generation and owned input',
+      () async {
+    final feed = _Feed();
+    final session = await WatchPreviewSession.open(
+      feed: feed,
+      simulate: true,
+      createRuntime: () =>
+          throw StateError('an external feed must not open a native runtime'),
+      assets: _Assets(),
+    );
+    final client = HttpClient();
+    addTearDown(() async {
+      client.close(force: true);
+      await session.close();
+    });
+    Future<HttpClientResponse> get(String path) async =>
+        (await client.getUrl(session.uri.resolve(path))).close();
+    Future<List<int>> body(HttpClientResponse response) =>
+        response.fold<List<int>>([], (all, bytes) => all..addAll(bytes));
+
+    final mode = await get('mode');
+    expect(jsonDecode(utf8.decode(await body(mode))), {'interactive': true});
+    final empty = await get('frame');
+    expect(empty.statusCode, 204);
+    expect(empty.headers.value('X-Frame-Sequence'), '0');
+    await empty.drain<void>();
+
+    feed.frame = Uint8List(1024)..[0] = 0x80;
+    feed.generation = 1;
+    final first = await get('frame?after=0');
+    expect(first.headers.value('X-Frame-Sequence'), '1');
+    expect((await body(first)).first, 0x80);
+    final unchanged = await get('frame?after=1');
+    expect(unchanged.statusCode, 204);
+    await unchanged.drain<void>();
+
+    feed.frame = Uint8List(1024)..[0] = 0x40;
+    feed.generation = 2;
+    final second = await get('frame?after=1');
+    expect(second.headers.value('X-Frame-Sequence'), '2');
+    expect((await body(second)).first, 0x40);
+
+    // A reset advances the generation but publishes no stale frame.
+    feed.frame = null;
+    feed.generation = 3;
+    final reset = await get('frame?after=2');
+    expect(reset.statusCode, 204);
+    expect(reset.headers.value('X-Frame-Sequence'), '3');
+    await reset.drain<void>();
+
+    session.button(2, 1);
+    session.button(2, 1);
+    session.button(0, 0);
+    session.pause();
+    expect(feed.buttons, [(2, 1), (2, -1)]);
+
+    feed.interactive = false;
+    final model = await get('mode');
+    expect(jsonDecode(utf8.decode(await body(model))), {'interactive': false});
   });
 }

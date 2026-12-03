@@ -34,7 +34,7 @@ version = ["arduino-cli", "version"]
 [components.mobile]
 template = "flutter"
 path = "apps/mobile"
-ci = "none"
+ci = "ci/flutter.yml"
 
 [components.mobile.tasks]
 analyze = ["flutter", "analyze"]

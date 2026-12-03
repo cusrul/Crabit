@@ -13,17 +13,19 @@ void main() {
         'brightness=745;invert=1;screen_off_ms=15000;deep_sleep_ms=0');
   });
 
-  test('rejects empty, unknown, out-of-range, and unsupported settings', () {
+  test('rejects empty, out-of-range, and malformed keys but allows schema keys',
+      () {
     for (final patch in <Map<String, int>>[
       {},
-      {'always_on': 1},
       {'brightness': 1001},
       {'invert': 2},
       {'screen_off_ms': 0},
       {'deep_sleep_ms': 86400001},
+      {'Bad-Key': 1},
     ]) {
       expect(() => encodeSettingsPatch(patch), throwsFormatException);
     }
+    expect(encodeSettingsPatch({'always_on': 1}), 'always_on=1');
   });
 
   test('parses correlated firmware snapshots and persisted-save outcomes', () {
@@ -41,9 +43,12 @@ void main() {
     final failed = SettingsReply.parse(
         'result=save_failed;error=program;display=unchanged;brightness=745;invert=1;screen_off_ms=15000;deep_sleep_ms=0');
     expect(failed.error, 'program');
+    final tolerated = SettingsReply.parse(
+        'result=saved;error=none;display=unchanged;brightness=745;invert=1;screen_off_ms=15000;deep_sleep_ms=0;always_on=1');
+    expect(tolerated.settings.brightness, 745);
     expect(
         () => SettingsReply.parse(
-            'result=saved;error=none;display=unchanged;brightness=745;invert=1;screen_off_ms=15000;deep_sleep_ms=0;always_on=1'),
+            'result=saved;error=none;display=unchanged;brightness=745;invert=1;screen_off_ms=15000'),
         throwsFormatException);
   });
 }

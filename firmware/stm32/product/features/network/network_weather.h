@@ -23,6 +23,8 @@ const CrabitWeather::Day& phoneDay(unsigned index);
 uint32_t lastUpdated();
 int16_t lastUpdatedOffset();
 bool phoneClockValid();
+// Offset of the latest successful network RTC update; UI task only.
+bool rtcOffsetMinutes(int16_t& offset);
 const char* phoneLabel();
 } }
 #endif

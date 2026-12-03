@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -90,7 +91,12 @@ void main() {
       await render('simulated-battery-${size.width.toInt()}',
           BatteryHistoryPanel(controller: battery, now: () => now), size);
       expect(
-          find.byKey(const ValueKey('battery-history-chart')), findsOneWidget);
+          find.byKey(const ValueKey('battery-history-chart')).evaluate().length +
+              find
+                  .byKey(const ValueKey('battery-history-chart-empty'))
+                  .evaluate()
+                  .length,
+          1);
     }
     await tester.pumpWidget(const SizedBox.shrink());
     battery.dispose();
@@ -100,6 +106,8 @@ void main() {
 }
 
 class _PreferencesGateway extends ChangeNotifier implements PreferencesGateway {
+  @override
+  Stream<PreferencesReply> get watchChanges => const Stream<PreferencesReply>.empty();
   @override
   bool get ready => true;
   @override

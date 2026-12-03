@@ -3,17 +3,22 @@ import 'package:flutter/material.dart';
 import '../../core/managers/ble_manager.dart';
 import '../../core/settings/preferences_controller.dart';
 import '../../core/settings/preferences_gateway.dart';
-import '../../core/settings/preferences_protocol.dart';
-import 'slider_overlay_scope.dart';
+import '../../core/settings/settings_schema.dart';
+import 'schema_fields.dart';
 
 class WatchPreferencesPanel extends StatefulWidget {
   const WatchPreferencesPanel({
     super.key,
     this.gateway,
+    this.schema,
     this.onDeepSleepCapabilityChanged,
   });
 
   final PreferencesGateway? gateway;
+
+  /// Watch-described fields. Null keeps the built-in list so the panel can be
+  /// used standalone (and with watches that predate the schema command).
+  final WatchSettingsSchema? schema;
   final ValueChanged<bool?>? onDeepSleepCapabilityChanged;
 
   @override
@@ -91,99 +96,12 @@ class _WatchPreferencesPanelState extends State<WatchPreferencesPanel> {
                     ),
                   ] else ...[
                     const SizedBox(height: 12),
-                    _switch(
-                      '触摸操作（PAT）',
-                      'prefs-pat',
-                      draft.pat,
-                      editable,
-                      (value) => controller.edit(draft.copyWith(pat: value)),
-                    ),
-                    _switch(
-                      '倾斜操作（QMI）',
-                      'prefs-qmi',
-                      draft.qmi,
-                      editable,
-                      (value) => controller.edit(draft.copyWith(qmi: value)),
-                    ),
-                    _switch(
-                      '抬腕唤醒',
-                      'prefs-lift',
-                      draft.lift,
-                      editable,
-                      (value) => controller.edit(draft.copyWith(lift: value)),
-                    ),
-                    _switch(
-                      '敲击唤醒',
-                      'prefs-tap',
-                      draft.tap,
-                      editable,
-                      (value) => controller.edit(draft.copyWith(tap: value)),
-                    ),
-                    _switch(
-                      '声音反馈',
-                      'prefs-sound',
-                      draft.sound,
-                      editable,
-                      (value) => controller.edit(draft.copyWith(sound: value)),
-                    ),
-                    _switch(
-                      '灯光反馈',
-                      'prefs-led',
-                      draft.led,
-                      editable,
-                      (value) => controller.edit(draft.copyWith(led: value)),
-                    ),
-                    const SizedBox(height: 8),
-                    Text('音量 · ${draft.volume}%'),
-                    SliderOverlayScope(
-                        child: Slider(
-                      key: const Key('prefs-volume'),
-                      min: 0,
-                      max: 100,
-                      divisions: 100,
-                      value: draft.volume.toDouble(),
-                      onChanged: editable
-                          ? (value) => controller.edit(
-                                draft.copyWith(volume: value.round()),
-                              )
-                          : null,
-                    )),
-                    Text('灯光强度 · ${draft.ledLevel}%'),
-                    SliderOverlayScope(
-                        child: Slider(
-                      key: const Key('prefs-led-level'),
-                      min: 0,
-                      max: 100,
-                      divisions: 100,
-                      value: draft.ledLevel.toDouble(),
-                      onChanged: editable
-                          ? (value) => controller.edit(
-                                draft.copyWith(ledLevel: value.round()),
-                              )
-                          : null,
-                    )),
-                    const SizedBox(height: 8),
-                    Text('表盘', style: Theme.of(context).textTheme.titleMedium),
-                    const SizedBox(height: 8),
-                    DropdownButtonFormField<int>(
-                      key: const Key('prefs-face'),
-                      initialValue: draft.face,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: '表盘样式'),
-                      items: [
-                        for (final entry in watchFaceNames.entries)
-                          DropdownMenuItem(
-                            value: entry.key,
-                            child: Text(entry.value),
-                          ),
-                      ],
-                      onChanged: editable
-                          ? (value) {
-                              if (value != null) {
-                                controller.edit(draft.copyWith(face: value));
-                              }
-                            }
-                          : null,
+                    SchemaFields(
+                      group: 1,
+                      schema: widget.schema ?? WatchSettingsSchema.builtIn,
+                      values: controller.draftValues,
+                      editable: editable,
+                      onChanged: controller.editField,
                     ),
                     if (controller.deepSleepCapability case final bool value)
                       Padding(
@@ -219,20 +137,5 @@ class _WatchPreferencesPanelState extends State<WatchPreferencesPanel> {
             ),
           );
         },
-      );
-
-  Widget _switch(
-    String title,
-    String key,
-    bool value,
-    bool enabled,
-    ValueChanged<bool> onChanged,
-  ) =>
-      SwitchListTile(
-        key: Key(key),
-        contentPadding: EdgeInsets.zero,
-        title: Text(title),
-        value: value,
-        onChanged: enabled ? onChanged : null,
       );
 }

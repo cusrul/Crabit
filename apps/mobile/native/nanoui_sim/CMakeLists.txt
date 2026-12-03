@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.20)
 project(crabit_nanoui_sim LANGUAGES CXX)
 
+option(CRABIT_ANDROID_DFU_LAB "Build the Debug Android DFU status tracer" OFF)
+if(ANDROID AND CRABIT_ANDROID_DFU_LAB)
+    add_library(crabit_a7_dfu_lab SHARED dfu_lab_android.cpp)
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -10,7 +15,6 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 get_filename_component(CRABIT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../" ABSOLUTE)
 set(NANOUI_ROOT "${CRABIT_ROOT}/libraries/NanoUI")
 set(CRABIT_NANOUI_ROOT "${CRABIT_ROOT}/firmware/stm32/Core/NanoUI")
-set(SIM_STM32_ADAPTER "${CMAKE_CURRENT_SOURCE_DIR}/platform/stm32")
 
 if(NOT EXISTS "${CRABIT_ROOT}/README.md" OR NOT EXISTS "${NANOUI_ROOT}/src/NanoUI.h")
     message(FATAL_ERROR "Unable to locate the Crabit repository from ${CMAKE_CURRENT_SOURCE_DIR}")
@@ -27,12 +31,9 @@ add_library(crabit_nanoui_sim SHARED
     "${CRABIT_NANOUI_ROOT}/assets/generated/desktop/nanoui_assets.cpp")
 target_link_libraries(crabit_nanoui_sim PRIVATE NanoUI::core)
 target_include_directories(crabit_nanoui_sim PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CRABIT_NANOUI_ROOT}/include"
     "${CRABIT_NANOUI_ROOT}"
-    "${SIM_STM32_ADAPTER}"
-    "${CRABIT_NANOUI_ROOT}/app_real"
-    "${CRABIT_ROOT}/firmware/shared"
+    "${CRABIT_NANOUI_ROOT}/app_desktop"
     "${CRABIT_NANOUI_ROOT}/assets/generated/desktop")
 target_compile_definitions(crabit_nanoui_sim PRIVATE NANOUI_SIMULATOR)
 set_target_properties(crabit_nanoui_sim PROPERTIES

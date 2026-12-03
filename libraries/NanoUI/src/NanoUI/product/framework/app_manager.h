@@ -64,6 +64,37 @@ public:
         }
     }
 
+    // Checked foreground entry for hosts that require one page per app.
+    // Takes ownership even on failure. Startup callbacks must not navigate.
+    static bool tryLaunchCooperativePage(Application* app) {
+        if (!app) return false;
+        auto* window = WindowManager::instance;
+        if (NanoUI::detail::shutdownInProgress() || !window || window->getStackSize() == 0 ||
+            appStack.empty() || appStack.back()->getMode() != APP_MODE_COOPERATIVE ||
+            app->getMode() != APP_MODE_COOPERATIVE || !window->reserveForPush()) {
+            delete app;
+            return false;
+        }
+#if NANOUI_DYNAMIC_STORAGE
+        appStack.reserve(appStack.size() + 1);
+#else
+        if (!appStack.reserveForPush()) {
+            delete app;
+            return false;
+        }
+#endif
+        app->onCreate();
+        appStack.push_back(app);
+        if (Widget* page = rebuildPage(app)) {
+            window->push(page, app, rebuildPage);
+            return true;
+        }
+        app->onDestroy();
+        appStack.pop_back();
+        delete app;
+        return false;
+    }
+
     static void exitCurrentApp() {
         if (NanoUI::detail::shutdownInProgress()) return;
         if (appStack.empty()) return;

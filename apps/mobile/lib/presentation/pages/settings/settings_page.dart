@@ -6,8 +6,9 @@ import '../../../core/settings/settings_controller.dart';
 import '../../../core/settings/settings_gateway.dart';
 import '../../../core/settings/settings_protocol.dart';
 import '../../widgets/app_page.dart';
+import '../../widgets/schema_fields.dart';
 import '../../widgets/watch_preferences_panel.dart';
-import '../../widgets/slider_overlay_scope.dart';
+import 'app_update_page.dart';
 import '../weather/weather_page.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -116,49 +117,20 @@ class _SettingsPageState extends State<SettingsPage> {
                           child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                    '亮度 · ${draft == null || draft.brightness < 0 ? '未读取/无效' : '${draft.brightness / 10}%'}'),
-                                SliderOverlayScope(
-                                    child: Slider(
-                                        key: const Key('settings-brightness'),
-                                        min: 0,
-                                        max: 1000,
-                                        divisions: 100,
-                                        value: (draft?.brightness ?? 0)
-                                            .clamp(0, 1000)
-                                            .toDouble(),
-                                        onChanged: c.editable
-                                            ? (v) => c.edit(draft!.copyWith(
-                                                brightness: v.round()))
-                                            : null)),
-                                SwitchListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    title: const Text('反色显示'),
-                                    value: draft?.invert ?? false,
-                                    onChanged: c.editable
-                                        ? (v) =>
-                                            c.edit(draft!.copyWith(invert: v))
-                                        : null),
-                                _delay(
-                                    '息屏时间',
-                                    'settings-screen-off',
-                                    draft?.screenOffMs,
-                                    const [3000, 5000, 10000, 15000, 30000],
-                                    c.editable
-                                        ? (v) => c.edit(
-                                            draft!.copyWith(screenOffMs: v))
-                                        : null),
+                                if (draft != null)
+                                  SchemaFields(
+                                    group: 0,
+                                    schema: c.schema,
+                                    values: c.draftValues,
+                                    editable: c.editable,
+                                    disabledKeys: _deepSleepCapability == true
+                                        ? const {}
+                                        : const {'deep_sleep_ms'},
+                                    onChanged: c.editField,
+                                  )
+                                else
+                                  const Text('尚未取得手表设置；不会用默认值代替设备值。'),
                                 const SizedBox(height: 16),
-                                _delay(
-                                    '息屏后深度休眠延迟',
-                                    'settings-sleep',
-                                    draft?.deepSleepMs,
-                                    const [5000, 10000, 15000, 30000, 60000, 0],
-                                    c.editable && _deepSleepCapability == true
-                                        ? (v) => c.edit(
-                                            draft!.copyWith(deepSleepMs: v))
-                                        : null),
-                                const SizedBox(height: 20),
                                 Text(_deepSleepCapability == false
                                     ? '设备报告当前固件仅支持屏幕息屏；已保存的深度休眠延迟 ${c.applied?.deepSleepMs ?? draft?.deepSleepMs ?? '未知'} ms 保留，不会因能力不可用而改写。'
                                     : _deepSleepCapability == true
@@ -173,7 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                     case final WatchSettings applied) ...[
                                   const SizedBox(height: 16),
                                   Text(
-                                      '手表已应用：亮度 ${applied.brightness < 0 ? '无效' : '${applied.brightness / 10}%'} · '
+                                      '手表已应用：亮度 ${applied.brightness < 0 ? '无效' : '${(applied.brightness / 10).toStringAsFixed(1)}%'} · '
                                       '${applied.invert ? '反色' : '正常显示'}\n'
                                       '息屏 ${applied.screenOffMs} ms · 深度休眠延迟 ${applied.deepSleepMs} ms'),
                                 ],
@@ -181,6 +153,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   const SizedBox(height: 16),
                   WatchPreferencesPanel(
                     gateway: widget.preferencesGateway,
+                    schema: c.schema,
                     onDeepSleepCapabilityChanged: _updateDeepSleepCapability,
                   ),
                   const SizedBox(height: 16),
@@ -202,31 +175,23 @@ class _SettingsPageState extends State<SettingsPage> {
                                   : _remembered.setEnabled,
                             ),
                           )),
+                  const SizedBox(height: 16),
+                  Card(
+                    child: ListTile(
+                      key: const Key('settings-app-update'),
+                      leading: const Icon(Icons.system_update_alt),
+                      title: const Text('软件更新'),
+                      subtitle: const Text('检查手机或电脑上的新版本'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const AppUpdatePage(),
+                        ),
+                      ),
+                    ),
+                  ),
                 ]));
       });
-
-  Widget _delay(String label, String key, int? value, List<int> choices,
-      ValueChanged<int>? change) {
-    final options = {...choices, if (value != null) value};
-    return DropdownButtonFormField<int>(
-        key: Key('$key-${value ?? "none"}'),
-        initialValue: value,
-        isExpanded: true,
-        decoration: InputDecoration(labelText: label),
-        items: [
-          for (final option in options)
-            DropdownMenuItem(
-                value: option,
-                child: Text(option == 0 && key == 'settings-sleep'
-                    ? '不进入深度休眠'
-                    : '${option / 1000} 秒${choices.contains(option) ? '' : '（设备自定义）'}'))
-        ],
-        onChanged: change == null
-            ? null
-            : (v) {
-                if (v != null) change(v);
-              });
-  }
 }
 
 /// UI-facing contract so the remembered-connection preference can be tested

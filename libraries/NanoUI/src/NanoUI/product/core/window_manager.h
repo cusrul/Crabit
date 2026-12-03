@@ -44,6 +44,15 @@ class WindowManager {
     int16_t currentFocusRadius = 0;
     bool hasFocusTargetThisFrame = false;
 
+    void resetFocusAnimation() {
+        focusActive = hasFocusTargetThisFrame = false;
+        xAnim.jumpTo(0);
+        yAnim.jumpTo(0);
+        wAnim.jumpTo(0);
+        hAnim.jumpTo(0);
+        rAnim.jumpTo(0);
+    }
+
    public:
     WindowManager(Canvas* c, InputDriver* i)
         : canvas(c),
@@ -84,14 +93,9 @@ class WindowManager {
         }
         pageStack = decltype(pageStack){};
         focusIndex = 0;
-        focusActive = hasFocusTargetThisFrame = false;
+        resetFocusAnimation();
         currentFocusTarget = currentFocusClip = Rect{0, 0, 0, 0};
         currentFocusRadius = 0;
-        xAnim.jumpTo(0);
-        yAnim.jumpTo(0);
-        wAnim.jumpTo(0);
-        hAnim.jumpTo(0);
-        rAnim.jumpTo(0);
         isRootDirty = true;
         isAnimating = false;
         layoutRequested_ = false;
@@ -132,6 +136,18 @@ class WindowManager {
     }
 
     size_t getStackSize() const { return pageStack.size(); }
+    const Application* getPageOwner() const {
+        return pageStack.empty() ? nullptr : pageStack.back().owner;
+    }
+
+    bool reserveForPush() {
+#if NANOUI_DYNAMIC_STORAGE
+        pageStack.reserve(pageStack.size() + 1);
+        return true;
+#else
+        return pageStack.reserveForPush();
+#endif
+    }
 
     void push(Widget* page, Application* owner = nullptr,
               Widget* (*rebuild)(Application*) = nullptr) {
@@ -171,6 +187,8 @@ class WindowManager {
         if (!page)
             return;
         focusableWidgets.clear();  // Old nodes leave with the previous render tree.
+        // A new render tree has no previous focus rectangle to animate from.
+        resetFocusAnimation();
         if (rootRenderObject)
             delete rootRenderObject;
         rootRenderObject = page->createRenderObject();
@@ -235,11 +253,18 @@ class WindowManager {
             } else
                 focusActive = false;
 
-            xAnim.update();
-            yAnim.update();
-            wAnim.update();
-            hAnim.update();
-            rAnim.update();
+            // A stable spring no longer schedules redraws. Quantize its exact
+            // endpoint, not a subpixel remainder that can truncate one pixel short.
+            auto updateFocus = [](SpringAnimator& anim) {
+                anim.update();
+                if (anim.isStable() && anim.value != anim.target)
+                    anim.jumpTo(anim.target);
+            };
+            updateFocus(xAnim);
+            updateFocus(yAnim);
+            updateFocus(wAnim);
+            updateFocus(hAnim);
+            updateFocus(rAnim);
             if (focusActive && wAnim.value > 1) {
                 ScopedClip clip(canvas, currentFocusClip);
                 // 聚焦圆角在目标圆角基础上 +2 像素。

@@ -1,4 +1,5 @@
 #include "usb_script_program.h"
+#include "usb_keyboard_vocabulary.h"
 
 #include <string.h>
 
@@ -33,7 +34,8 @@ static uint8_t append_action(CrabitUsbKeyAction *actions, uint16_t capacity,
                              uint16_t delay_ms, uint8_t modifier,
                              uint8_t key, const char **error)
 {
-  uint32_t cost = key == 0U ? delay_ms : CRABIT_USB_SCRIPT_KEY_RUNTIME_MS;
+  uint32_t cost = key == 0U && modifier == 0U
+                      ? delay_ms : CRABIT_USB_SCRIPT_KEY_RUNTIME_MS;
   if (*count >= capacity || *count >= CRABIT_USB_SCRIPT_MAX_ACTIONS) {
     *error = "actions";
     return 0U;
@@ -117,18 +119,9 @@ static uint8_t span_equals(const char *start, size_t length, const char *word)
 
 static uint8_t named_key(const char *start, size_t length, uint8_t *key)
 {
-  static const struct {
-    const char *name;
-    uint8_t usage;
-  } names[] = {
-    {"ENTER", 0x28U}, {"TAB", 0x2BU}, {"ESC", 0x29U},
-    {"BACKSPACE", 0x2AU}, {"SPACE", 0x2CU}, {"UP", 0x52U},
-    {"DOWN", 0x51U}, {"LEFT", 0x50U}, {"RIGHT", 0x4FU},
-    {"DELETE", 0x4CU}, {"HOME", 0x4AU}, {"END", 0x4DU}
-  };
-  for (size_t i = 0U; i < sizeof(names) / sizeof(names[0]); ++i) {
-    if (span_equals(start, length, names[i].name)) {
-      *key = names[i].usage;
+  for (size_t i = 0U; i < sizeof(crabit_usb_named_keys) / sizeof(crabit_usb_named_keys[0]); ++i) {
+    if (span_equals(start, length, crabit_usb_named_keys[i].name)) {
+      *key = crabit_usb_named_keys[i].value;
       return 1U;
     }
   }
@@ -184,10 +177,12 @@ static uint8_t parse_key_line(const char *line, size_t length,
       return 0U;
     }
     size_t token_length = token_end - start;
-    if (span_equals(line + start, token_length, "CTRL")) modifier = 0x01U;
-    else if (span_equals(line + start, token_length, "ALT")) modifier = 0x04U;
-    else if (span_equals(line + start, token_length, "SHIFT")) modifier = 0x02U;
-    else if (span_equals(line + start, token_length, "GUI")) modifier = 0x08U;
+    for (size_t i = 0U; i < sizeof(crabit_usb_modifiers) / sizeof(crabit_usb_modifiers[0]); ++i) {
+      if (span_equals(line + start, token_length, crabit_usb_modifiers[i].name)) {
+        modifier = crabit_usb_modifiers[i].value;
+        break;
+      }
+    }
     if (modifier != 0U) {
       if (have_key || (modifiers & modifier) != 0U) {
         *error = "modifier";
@@ -223,7 +218,7 @@ static uint8_t parse_key_line(const char *line, size_t length,
       return 0U;
     }
   }
-  if (!have_key) {
+  if (!have_key && modifiers == 0U) {
     *error = "key";
     return 0U;
   }

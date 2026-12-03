@@ -34,67 +34,114 @@ class DeviceReadingCard extends StatelessWidget {
                 : '已收到状态回复';
 
     return Container(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 12),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(18),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, color: colors.primary, size: 24),
-          const SizedBox(height: 16),
-          Text(title, style: style.titleMedium),
-          const SizedBox(height: 8),
-          Text(description, style: TextStyle(color: colors.onSurfaceVariant)),
-          const SizedBox(height: 20),
-          Text(
-            summary,
-            style: TextStyle(
-              fontWeight: FontWeight.w500,
-              color: unavailable ? colors.error : colors.onSurface,
+          Row(children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: colors.primary.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(icon, color: colors.primary, size: 19),
             ),
-          ),
-          if (reading != null) ...[
-            const SizedBox(height: 6),
-            Text('读回于 ${_receivedAt(reading.event.timestamp)}',
-                style: style.bodySmall),
-            Theme(
-              data:
-                  Theme.of(context).copyWith(dividerColor: Colors.transparent),
-              child: ExpansionTile(
-                key: PageStorageKey('raw-$topic'),
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: const EdgeInsets.only(bottom: 12),
-                title: Text(
-                  '查看原始返回',
-                  style: TextStyle(fontSize: 12, color: colors.primary),
-                ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SelectableText(
-                    reading.event.value.isEmpty
-                        ? '返回内容为空'
-                        : reading.event.value,
-                  ),
-                  const SizedBox(height: 6),
+                  Text(title, style: style.titleSmall),
+                  const SizedBox(height: 2),
                   Text(
-                    '${reading.elapsed.inMilliseconds} ms · 请求 ${reading.event.requestId ?? "未提供"}',
-                    style: style.bodySmall,
+                    description,
+                    style: style.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
                   ),
-                  if (unavailable) const Text('这不是传感器读取成功；请稍后手动重试。'),
                 ],
               ),
             ),
-          ],
-          const SizedBox(height: 16),
-          OutlinedButton(
-            key: ValueKey(buttonKey),
-            onPressed: controller.canRead
-                ? () => controller.readDiagnostic(topic)
-                : null,
-            child: Text(action),
-          ),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            Expanded(
+              child: Text(
+                reading == null
+                    ? summary
+                    : '$summary · ${_receivedAt(reading.event.timestamp)}',
+                style: style.bodySmall?.copyWith(
+                  fontWeight: FontWeight.w500,
+                  color: unavailable ? colors.error : colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+            if (reading != null)
+              TextButton(
+                key: PageStorageKey('raw-toggle-$topic'),
+                onPressed: () => _showRaw(context, reading),
+                child: const Text('原始返回'),
+              ),
+            const SizedBox(width: 4),
+            FilledButton.tonal(
+              key: ValueKey(buttonKey),
+              onPressed:
+                  controller.canRead ? () => controller.readDiagnostic(topic) : null,
+              style: FilledButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              child: Text(reading == null ? action : '重新读取'),
+            ),
+          ]),
         ],
+      ),
+    );
+  }
+
+  void _showRaw(BuildContext context, DeviceReading reading) {
+    final style = Theme.of(context).textTheme;
+    final colors = Theme.of(context).colorScheme;
+    final unavailable = reading.event.value.startsWith('unavailable');
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: style.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              '${reading.elapsed.inMilliseconds} ms · 请求 '
+              '${reading.event.requestId ?? "未提供"}',
+              style: style.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Flexible(
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  reading.event.value.isEmpty ? '返回内容为空' : reading.event.value,
+                  style: style.bodySmall,
+                ),
+              ),
+            ),
+            if (unavailable) ...[
+              const SizedBox(height: 8),
+              Text(
+                '这不是传感器读取成功；请稍后手动重试。',
+                style: style.bodySmall?.copyWith(color: colors.error),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }

@@ -10,18 +10,13 @@
 #include "NanoUI/NanoUI.h"
 #include "NanoUI/core/memory_pool.h"
 #include "NanoUI/hal/hal_time.h"
-#include "app_real/launcher.h"
-#include "app_real/app_clock.h"
-
-uint32_t SystemCoreClock = 80000000u;
+#include "launcher.h"
 
 namespace {
 
 uint32_t injectedNow = 0;
 uint32_t frameGeneration = 0;
 bool hasActiveHost = false;
-uint32_t hostLocalEpoch = 1792886400u;
-uint32_t hostEpochTick = 0;
 
 uint32_t readInjectedTime() { return injectedNow; }
 void ignoreDelay(uint32_t) {}
@@ -82,12 +77,6 @@ std::unique_ptr<Host> host;
 
 void stepHost(uint32_t now_ms) {
     injectedNow = now_ms;
-    if (!crabit_sim_clock_set()) {
-        crabit_sim_clock_epoch() = hostLocalEpoch;
-        crabit_sim_clock_tick() = hostEpochTick;
-        crabit_sim_clock_set() = true;
-    }
-    crabit_sim_rtc_refresh();
     if (host->okHeld && !host->longBackSent &&
         static_cast<uint32_t>(now_ms - host->okDownAt) > 550u) {
         host->longBackSent = true;
@@ -105,10 +94,6 @@ extern "C" int32_t crabit_sim_start(void) {
         if (host) return 0;
         injectedNow = 0;
         frameGeneration = 0;
-        hostLocalEpoch = 1792886400u;
-        hostEpochTick = 0;
-        Crabit::NetworkWeather::clearPreviewWeather();
-        crabit_sim_clock_set() = false;
         HAL_Time::init(readInjectedTime, ignoreDelay);
         host.reset(new Host());
         NanoUI::MemoryPool::instance().setAdapter(&host->allocator);
@@ -125,8 +110,6 @@ extern "C" int32_t crabit_sim_start(void) {
             host.reset();
         }
         hasActiveHost = false;
-        Crabit::NetworkWeather::clearPreviewWeather();
-        crabit_sim_clock_set() = false;
         return -1;
     }
 }
@@ -142,8 +125,6 @@ extern "C" void crabit_sim_stop(void) {
         host.reset();
     }
     hasActiveHost = false;
-    Crabit::NetworkWeather::clearPreviewWeather();
-    crabit_sim_clock_set() = false;
 }
 
 extern "C" void crabit_sim_step(uint32_t now_ms) {
@@ -187,56 +168,4 @@ extern "C" const uint8_t* crabit_sim_frame(void) {
 
 extern "C" uint32_t crabit_sim_generation(void) {
     try { return hasActiveHost ? frameGeneration : 0; } catch (...) { return 0; }
-}
-
-namespace {
-bool validWeatherDate(uint32_t date) {
-    const unsigned year = date / 10000u;
-    const unsigned month = date / 100u % 100u;
-    const unsigned day = date % 100u;
-    return year >= 2000 && year <= 2099 && day >= 1 &&
-           day <= CrabitWeather::monthDays(year, month);
-}
-}
-extern "C" int32_t crabit_sim_set_clock(uint32_t epoch) {
-    if (!host || epoch < 946684800u || epoch > 4102444799u) return -1;
-    hostLocalEpoch = epoch;
-    hostEpochTick = injectedNow;
-    crabit_sim_clock_epoch() = epoch;
-    crabit_sim_clock_tick() = injectedNow;
-    crabit_sim_clock_set() = true;
-    crabit_sim_rtc_assign_fields(epoch);
-    if (WindowManager::instance) WindowManager::instance->markDirty();
-    return 0;
-}
-extern "C" int32_t crabit_sim_set_weather(uint32_t date, int32_t code, int32_t low,
-                                             int32_t high, int32_t rain, uint32_t fetched) {
-    if (!host) return -1;
-    if (date == 0) {
-        Crabit::NetworkWeather::clearPreviewWeather();
-        if (WindowManager::instance) WindowManager::instance->markDirty();
-        return 0;
-    }
-    if (!validWeatherDate(date) || code < 0 || code > 99 || low < -1000 || high > 1000 ||
-        low > high || rain < 0 || rain > 100 || fetched < 946684800u ||
-        fetched > 4102444799u) return -1;
-    Crabit::NetworkWeather::setPreviewWeather(
-        date, static_cast<uint16_t>(code), static_cast<int16_t>(low),
-        static_cast<int16_t>(high), static_cast<uint8_t>(rain), fetched);
-    if (WindowManager::instance) WindowManager::instance->markDirty();
-    return 0;
-}
-extern "C" int32_t crabit_sim_show_clock(void) {
-    if (!host) return -1;
-    try {
-        AppManager::shutdown();
-        host->input.init();
-        host->okHeld = false;
-        host->longBackSent = false;
-        host->okDownAt = 0;
-        AppManager::init(&host->canvas, &host->input);
-        AppManager::launch(new ClockApp());
-        stepHost(injectedNow);
-        return 0;
-    } catch (...) { return -1; }
 }

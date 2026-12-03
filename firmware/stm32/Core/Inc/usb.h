@@ -39,7 +39,13 @@ public:
     static void resumeReceive();
 };
 
+// Human-readable development logs. Disabled by default: they share the CDC
+// stream with structured events, and only fixed ASCII is safe to capture.
+#if CRABIT_DIAG_TEXT
 #define USB_LOG(...) Usb::log(__VA_ARGS__)
+#else
+#define USB_LOG(...) ((void)0)
+#endif
 
 extern "C" {
 #endif

@@ -17,7 +17,7 @@
 #include "hw_sensors.h"
 #include "NanoUI/NanoUI.h"
 #include "sys_config.h"
-#include "event_bus.h" 
+#include "event_bus.h"
 #include "badusb_armory.h"
 #include "wake_log.h"
 #include "stop2.h"
@@ -27,7 +27,7 @@ extern void STM32_ResetInputAfterWake();
 extern SystemConfig sys_cfg;
 extern volatile bool g_coproc_active;
 extern "C" void STM32_RestartUartRx(void);
-extern volatile uint32_t g_qmi_int1_cnt; 
+extern volatile uint32_t g_qmi_int1_cnt;
 extern volatile uint32_t g_qmi_tap_cnt;
 extern volatile uint32_t g_qmi_tap_tick;
 
@@ -40,7 +40,7 @@ extern "C" void MX_SPI3_Init(void);
 
 // 外设引用
 extern PAT9125_Driver pat_drv;
-extern QMI8658_Driver imu_drv;   
+extern QMI8658_Driver imu_drv;
 extern BMP280_Driver bmp_drv;
 extern WindowManager wm;
 extern volatile uint32_t g_pat_int_cnt;
@@ -202,6 +202,15 @@ public:
         return current_state == STATE_ACTIVE;
     }
 
+#if CRABIT_DIAG_UI_START
+    // UI owner only, with I2C locked and normal display ownership proven.
+    // Never attempt STOP2 or power-fault recovery from a diagnostic request.
+    static bool prepareDiagnosticUi() {
+        if (current_state == STATE_SCREEN_OFF) restoreFromScreenOff();
+        return isActive();
+    }
+#endif
+
     static bool canPollGesture() {
         return current_state == STATE_SCREEN_OFF &&
             (sys_cfg.enable_lift_wake || sys_cfg.enable_tap_wake);
@@ -214,9 +223,9 @@ public:
         uint32_t now = HAL_GetTick();
         uint32_t idle_time = now - last_activity_tick;
 
-        if (g_coproc_active || sys_cfg.screen_off_ms == 0) { 
-            idle_time = 0; 
-            last_activity_tick = now; 
+        if (g_coproc_active || sys_cfg.screen_off_ms == 0) {
+            idle_time = 0;
+            last_activity_tick = now;
         }
 
         // --- 1. 唤醒条件检测 ---
@@ -247,9 +256,9 @@ public:
         if (fresh_imu) {
             const auto* data = &sensor_snapshot.imu;
             float ay_abs = fabs(data->ay);
-            if (fabs(data->ax) < sys_cfg.wake_x_max && ay_abs > sys_cfg.wake_y_min && 
+            if (fabs(data->ax) < sys_cfg.wake_x_max && ay_abs > sys_cfg.wake_y_min &&
                 ay_abs < sys_cfg.wake_y_max && data->az > sys_cfg.wake_z_min) {
-                current_in_zone = true; 
+                current_in_zone = true;
             }
         }
 
@@ -292,15 +301,15 @@ public:
 
         // --- 2. 状态机流转 ---
         if (sys_cfg.screen_off_ms == 0 || idle_time < sys_cfg.screen_off_ms) {
-            if (current_state != STATE_ACTIVE) { 
+            if (current_state != STATE_ACTIVE) {
                 restoreFromScreenOff();
             }
-        } 
+        }
         else {
-            if (current_state == STATE_ACTIVE) { 
-                Display::setSleep(true); 
+            if (current_state == STATE_ACTIVE) {
+                Display::setSleep(true);
                 WakeHistory::record(now, WakeHistory::ScreenOff);
-                current_state = STATE_SCREEN_OFF; sensor_wake_locked = true; 
+                current_state = STATE_SCREEN_OFF; sensor_wake_locked = true;
                 screen_off_tick = now;
                 was_in_zone = false;
                 last_qmi_taps = g_qmi_tap_cnt;

@@ -63,12 +63,30 @@ MEMORY
 {
 RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 64K
 RAM2 (xrw)      : ORIGIN = 0x10000000, LENGTH = 16K
-FLASH (rx)      : ORIGIN = 0x8000000, LENGTH = 256K
+FLASH (rx)      : ORIGIN = 0x08000000, LENGTH = 240K
+STORE (r)       : ORIGIN = 0x0803C000, LENGTH = 14K
+SETTINGS (r)    : ORIGIN = 0x0803F800, LENGTH = 2K
 }
+
+__crabit_store_start = ORIGIN(STORE);
+__crabit_store_end = ORIGIN(STORE) + LENGTH(STORE);
+__crabit_store_index = __crabit_store_end - 2K;
+ASSERT(ORIGIN(FLASH) + LENGTH(FLASH) == __crabit_store_start &&
+       __crabit_store_end == ORIGIN(SETTINGS) &&
+       ORIGIN(SETTINGS) + LENGTH(SETTINGS) == 0x08040000,
+       "STM32 Flash partitions must be contiguous and cover 256 KiB")
 
 /* Define output sections */
 SECTIONS
 {
+  /* Metadata for the offline ELF checker, not a programmed Flash section. */
+  .crabit_layout 0 (INFO) :
+  {
+    LONG(1)
+    LONG(__crabit_store_start)
+    LONG(__crabit_store_end)
+  }
+
   /* The startup code goes first into FLASH */
   .isr_vector :
   {
@@ -103,8 +121,8 @@ SECTIONS
     . = ALIGN(8);
   } >FLASH
 
-  .ARM.extab   : 
-  { 
+  .ARM.extab   :
+  {
   . = ALIGN(8);
   *(.ARM.extab* .gnu.linkonce.armextab.*)
   . = ALIGN(8);
@@ -125,7 +143,7 @@ SECTIONS
     PROVIDE_HIDDEN (__preinit_array_end = .);
 	. = ALIGN(8);
   } >FLASH
-  
+
   .init_array :
   {
 	. = ALIGN(8);
@@ -149,7 +167,7 @@ SECTIONS
   _sidata = LOADADDR(.data);
 
   /* Initialized data sections goes into RAM, load LMA copy after code */
-  .data : 
+  .data :
   {
     . = ALIGN(8);
     _sdata = .;        /* create a global symbol at data start */
@@ -160,7 +178,7 @@ SECTIONS
     _edata = .;        /* define a global symbol at data end */
   } >RAM AT> FLASH
 
-  
+
   /* Uninitialized data section */
   . = ALIGN(4);
   .bss :
@@ -178,6 +196,16 @@ SECTIONS
   } >RAM
 
   /* User_heap_stack section, used to check that there is enough RAM left */
+  /* One-shot software reset request; not loaded or cleared by startup. */
+  .crabit_reset_request (NOLOAD) :
+  {
+    KEEP(*(.crabit_reset_request))
+  } >RAM
+  ASSERT(SIZEOF(.crabit_reset_request) == 0 ||
+         (SIZEOF(.crabit_reset_request) == 8 && ADDR(.crabit_reset_request) >= _ebss &&
+          ADDR(.crabit_reset_request) + SIZEOF(.crabit_reset_request) <= _estack),
+         "DFU reset ticket must occupy eight bytes outside zeroed BSS")
+
   ._user_heap_stack :
   {
     . = ALIGN(8);
@@ -188,7 +216,7 @@ SECTIONS
     . = ALIGN(8);
   } >RAM
 
-  
+
 
   /* Remove information from the standard libraries */
   /DISCARD/ :
@@ -200,5 +228,3 @@ SECTIONS
 
   .ARM.attributes 0 : { *(.ARM.attributes) }
 }
-
-

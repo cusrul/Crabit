@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:crabit_watch_app/core/settings/preferences_gateway.dart';
@@ -34,6 +35,8 @@ WatchPreferences _preferences({
     );
 
 class _PreferencesGateway extends ChangeNotifier implements PreferencesGateway {
+  @override
+  Stream<PreferencesReply> get watchChanges => const Stream<PreferencesReply>.empty();
   @override
   bool ready = false;
   int reads = 0;
@@ -72,6 +75,8 @@ class _PreferencesGateway extends ChangeNotifier implements PreferencesGateway {
 }
 
 class _SettingsGateway extends ChangeNotifier implements SettingsGateway {
+  @override
+  Stream<SettingsReply> get watchChanges => const Stream<SettingsReply>.empty();
   @override
   bool ready = true;
 

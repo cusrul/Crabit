@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { bindings } from './model_bindings.js';
-import { pickVisibleButton } from './picking.js';
+import { pickVisibleButton, releaseButton } from './picking.js';
 import {
   attachPreservingWorldTransform,
   validPoseQuaternion,
@@ -16,15 +16,12 @@ scene.background = new THREE.Color('#f3f5f7');
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.domElement.tabIndex = 0;
-renderer.domElement.setAttribute('aria-label', 'Crabit 手表预览；方向键操作菜单，Enter 确认');
 document.body.prepend(renderer.domElement);
 const camera = new THREE.PerspectiveCamera(36, 1, 0.01, 1000);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enablePan = false;
 controls.enableDamping = true;
 controls.enabled = false;
-controls.enableRotate = false;
 controls.enableZoom = false;
 scene.add(new THREE.HemisphereLight(0xffffff, 0x9099a3, 2.4));
 const light = new THREE.DirectionalLight(0xffffff, 2.5);
@@ -47,10 +44,6 @@ const buttons = [];
 const pickables = [];
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
-const heldKeys = new Map();
-const keyboardButtons = new Map([
-  ['ArrowUp', 0], ['ArrowDown', 1], ['Enter', 2],
-]);
 let active = null;
 let sequence = -1;
 let frameCount = 0;
@@ -65,6 +58,7 @@ let loaded = false;
 let animationHandle = null;
 let interactiveUi = false;
 let followMode = false;
+let scrollMode = false;
 const targetPose = new THREE.Quaternion();
 
 async function notify(handler, ...args) {
@@ -145,40 +139,21 @@ function pick(event) {
   pointer.set((event.clientX - rect.left) / rect.width * 2 - 1,
     -(event.clientY - rect.top) / rect.height * 2 + 1);
   raycaster.setFromCamera(pointer, camera);
-  return pickVisibleButton(raycaster, model, screenPanel, buttons, pickables);
+  return pickVisibleButton(raycaster, model, screenPanel, buttons, pickables, {
+    camera,
+    pointer: { x: event.clientX - rect.left, y: event.clientY - rect.top },
+    viewport: { width: rect.width, height: rect.height },
+  });
 }
 
 function release(cancel = false) {
-  if (!active) return;
-  const { key } = active;
+  const pressed = releaseButton(active, cancel);
+  if (!pressed) return;
   active = null;
-  buttons.find(button => button.key === key).target = 0;
-  controls.enabled = presentationActive && inspectMode && !followMode;
-  void notify('nanoButton', key, cancel ? -1 : 0);
+  buttons.find(button => button.key === pressed.key).target = 0;
+  controls.enabled = presentationActive && !followMode;
+  void notify('nanoButton', pressed.key, pressed.value);
 }
-function releaseKeyboard(cancel = true) {
-  for (const key of heldKeys.values()) void notify('nanoButton', key, cancel ? -1 : 0);
-  heldKeys.clear();
-}
-renderer.domElement.addEventListener('keydown', event => {
-  if (!interactiveUi || !presentationActive || event.repeat) return;
-  const key = keyboardButtons.get(event.key);
-  if (key === undefined) return;
-  event.preventDefault();
-  heldKeys.set(event.code || event.key, key);
-  void notify('nanoButton', key, 1);
-});
-renderer.domElement.addEventListener('keyup', event => {
-  const id = event.code || event.key;
-  const key = heldKeys.get(id);
-  if (key === undefined) return;
-  event.preventDefault();
-  heldKeys.delete(id);
-  void notify('nanoButton', key, 0);
-});
-renderer.domElement.addEventListener('pointerdown', () => {
-  renderer.domElement.focus({ preventScroll: true });
-}, true);
 renderer.domElement.addEventListener('pointerdown', event => {
   if (!presentationActive || !interactiveUi) return;
   if (event.button !== 0) return;
@@ -202,16 +177,16 @@ renderer.domElement.addEventListener('pointerup', event => {
 });
 renderer.domElement.addEventListener('pointercancel', () => release(true));
 renderer.domElement.addEventListener('lostpointercapture', () => release(true));
-window.addEventListener('blur', () => { release(true); releaseKeyboard(true); });
+window.addEventListener('blur', () => release(true));
 renderer.domElement.addEventListener('wheel', event => {
-  if (presentationActive && !inspectMode) {
+  if (presentationActive && !inspectMode && scrollMode) {
     event.preventDefault();
     const delta = event.deltaY * (event.deltaMode === 1 ? 20 : event.deltaMode === 2 ? innerHeight : 1);
     void notify('nanoScroll', delta);
   }
 }, { passive: false });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { release(true); releaseKeyboard(true); }
+  if (document.hidden) release(true);
 });
 
 async function pullFrame() {
@@ -265,7 +240,6 @@ function resize() {
 window.addEventListener('resize', resize);
 window.addEventListener('pagehide', () => {
   release(true);
-  releaseKeyboard(true);
   disposed = true;
   if (animationHandle !== null) cancelAnimationFrame(animationHandle);
   controls.dispose();
@@ -275,12 +249,13 @@ window.addEventListener('pagehide', () => {
 // Small diagnostic surface for the desktop acceptance check. Input itself goes
 // through real pointer events; this exposes observed state rather than a fake UI.
 window.crabitPreview = {
-  setPresentation: ({ active: visible, inspect, follow = false }) => {
+  setPresentation: ({ active: visible, inspect, follow = false, scroll = false }) => {
     const changedMode = inspectMode !== inspect;
     inspectMode = inspect;
     followMode = follow;
+    scrollMode = scroll;
     presentationActive = visible;
-    controls.enableRotate = inspect;
+    controls.enableRotate = true;
     controls.enableZoom = inspect;
     if (changedMode && !inspect && loaded) controls.reset();
     if (!visible) {
@@ -291,7 +266,7 @@ window.crabitPreview = {
       last = performance.now();
       animationHandle = requestAnimationFrame(animate);
     }
-    controls.enabled = visible && inspect && !follow && active === null;
+    controls.enabled = visible && !follow && active === null;
   },
   setPose: (x, y, z, w, snap = false) => {
     const components = [x, y, z, w];

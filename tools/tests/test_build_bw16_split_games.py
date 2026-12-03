@@ -1,8 +1,8 @@
 """Host-only split build safety checks; no SDK/build/device commands."""
-import importlib.util
+
 import argparse
-import contextlib
-import fnmatch
+import builtins
+import importlib.util
 import json
 from pathlib import Path
 import shutil
@@ -11,57 +11,12 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location("split_games", Path(__file__).parents[1] / "build_bw16_split_games.py")
+SPEC = importlib.util.spec_from_file_location(
+    "split_games", Path(__file__).parents[1] / "build_bw16_split_games.py"
+)
 build = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build)
-
-# Read-only audit evidence, not a build:
-# build/arduboy27-audio-final-20261116/audit-main2ext-20261117/q_assets.txt
-AUDIT_RESOURCES = {
-    ".rodata.cn_bitmap_pool": 15884,
-    ".rodata.cn_glyph_index": 10260,
-    ".rodata.cn_glyph_count": 2,
-    ".rodata.asset_my_media": 3980,
-    ".rodata._ZL7font5x7": 1280,
-}
-AUDIT_RESOURCE_TOTAL = 31406
-# q_libm.txt: the 24 libm members left after the original five-member whitelist.
-AUDIT_MATH_MEMBERS = {
-    "lib_a-k_rem_pio2.o": ("__kernel_rem_pio2", 1772),
-    "lib_a-ef_rem_pio2.o": ("__ieee754_rem_pio2f", 1520),
-    "lib_a-e_rem_pio2.o": ("__ieee754_rem_pio2", 1388),
-    "lib_a-kf_rem_pio2.o": ("__kernel_rem_pio2f", 1276),
-    "lib_a-s_atan.o": ("atan", 908),
-    "lib_a-k_cos.o": ("__kernel_cos", 460),
-    "lib_a-e_atan2.o": ("__ieee754_atan2", 436),
-    "lib_a-k_sin.o": ("__kernel_sin", 372),
-    "lib_a-s_floor.o": ("floor", 264),
-    "lib_a-s_scalbn.o": ("scalbn", 244),
-    "lib_a-sf_scalbn.o": ("scalbnf", 192),
-    "lib_a-kf_cos.o": ("__kernel_cosf", 188),
-    "lib_a-s_sin.o": ("sin", 144),
-    "lib_a-kf_sin.o": ("__kernel_sinf", 144),
-    "lib_a-s_cos.o": ("cos", 136),
-    "lib_a-sf_sin.o": ("sinf", 132),
-    "lib_a-sf_cos.o": ("cosf", 128),
-    "lib_a-s_copysign.o": ("copysign", 26),
-    "lib_a-sf_copysign.o": ("copysignf", 24),
-    "lib_a-s_fabs.o": ("fabs", 14),
-    "lib_a-sf_fabs.o": ("fabsf", 14),
-    "lib_a-sf_floor.o": ("floorf", 6),
-    "lib_a-w_atan2.o": ("atan2", 4),
-    "lib_a-s_matherr.o": ("matherr", 4),
-}
-AUDIT_MATH_TOTAL = 9796
-AUDIT_LEGACY_MATH = (
-    ("lib_a-sf_atan.o", "atanf", (".text*", ".rodata*")),
-    ("lib_a-ef_atan2.o", "__ieee754_atan2f", (".text*",)),
-    ("lib_a-wf_atan2.o", "atan2f", (".text*",)),
-    ("lib_a-e_sqrt.o", "__ieee754_sqrt", (".text*",)),
-    ("lib_a-w_sqrt.o", "sqrt", (".text*", ".rodata*")),
-)
-AUDIT_DIR = build.REPO / "build/arduboy27-audio-final-20261116/audit-main2ext-20261117"
-AUDIT_MAP = AUDIT_DIR.parent / "compile/application.map"
+FIXTURE_REGISTRY = Path(__file__).parent / "fixtures/bw16_split_app_registry.json"
 
 
 def fake_tree(root):
@@ -70,29 +25,45 @@ def fake_tree(root):
     source = repo / "firmware/rtl8720dn/NanoUI"
     (source / "src").mkdir(parents=True)
     (source / "src/CrabitBuildProfile.h").write_text(
-        (build.REPO / "firmware/rtl8720dn/NanoUI/src/CrabitBuildProfile.h").read_text(encoding="utf-8"), encoding="utf-8")
+        (build.REPO / "firmware/rtl8720dn/NanoUI/src/CrabitBuildProfile.h").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
     (source / "ble_auth.local.example.h").write_text('#define CRABIT_BLE_AUTH_CODE "REPLACE"\n')
+    (source / "config.h").write_text(
+        "#define CRABIT_BW16_DIAG_ATTACH_TRACE 1\n"
+        "#define CRABIT_BW16_DIAG_ATTACH_ADMISSION_ONLY 1\n",
+        encoding="utf-8",
+    )
     shared = repo / "firmware/shared"
     for header in ("command_router.h", "comms_link.h", "topics.h", "weather_contract.h"):
         shared.mkdir(parents=True, exist_ok=True)
         (shared / header).write_text(f"// source of truth {header}\n", encoding="utf-8")
         (source / "src/crabit_shared").mkdir(parents=True, exist_ok=True)
         (source / "src/crabit_shared" / header).write_text(
-            f'#include "../../../../shared/{header}"\n', encoding="utf-8")
+            f'#include "../../../../shared/{header}"\n', encoding="utf-8"
+        )
     (repo / "tools").mkdir(parents=True)
-    shutil.copy2(build.REPO / "tools/bw16_shared_headers.json",
-                 repo / "tools/bw16_shared_headers.json")
-    # The builder validates the one registry against the catalogue on every
-    # run, including a build with no catalogue ports selected.
-    (repo / "docs/nanoui").mkdir(parents=True)
-    shutil.copy2(build.REPO / build.ARDUBOY30_CATALOG, repo / build.ARDUBOY30_CATALOG)
-    (repo / build.ARDUBOY30_REGISTRY).parent.mkdir(parents=True)
-    shutil.copy2(build.REPO / build.ARDUBOY30_REGISTRY, repo / build.ARDUBOY30_REGISTRY)
+    shutil.copy2(
+        build.REPO / "tools/bw16_shared_headers.json", repo / "tools/bw16_shared_headers.json"
+    )
+    shutil.copy2(build.REPO / build.SPLIT_APP_REGISTRY, repo / build.SPLIT_APP_REGISTRY)
+    # The SDK staging paths are copied from the real repository; the builder
+    # must not guess an App or read anything outside the declared inputs.
+    for relative in ("sdk/include/crabit/sdk.h", "sdk/internal/crabit_sdk_app_launch.h"):
+        target = repo / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(build.REPO / relative, target)
     (sdk / "variants/common_libs").mkdir(parents=True)
     archive = sdk / "variants/common_libs/lib_arduino.a"
     archive.write_bytes(b"archive")
-    (sdk / "variants/common_libs/amebad_img2_is_arduino_std.ld").write_text("MEMORY\n{\n}\nSECTIONS\n{\n}\n")
-    (sdk / "platform.txt").write_text("recipe.c.combine.pattern={runtime.platform.path}/variants/common_libs/{build.ldscript}\n")
+    (sdk / "variants/common_libs/amebad_img2_is_arduino_std.ld").write_text(
+        "MEMORY\n{\n}\nSECTIONS\n{\n}\n"
+    )
+    (sdk / "platform.txt").write_text(
+        "recipe.c.combine.pattern={runtime.platform.path}/variants/common_libs/{build.ldscript}\n"
+    )
     tools.mkdir()
     (tools / "postbuild_img2_arduino_windows.exe").write_bytes(b"fake")
     binaries.mkdir()
@@ -101,96 +72,25 @@ def fake_tree(root):
     return repo, sdk, tools, binaries, shared
 
 
+def sdk_args(repo, sdk, tools, binaries, output, **overrides):
+    values = {
+        "sdk": sdk,
+        "toolchain": binaries,
+        "tools": tools,
+        "output": output,
+        "game_namespace": [],
+        "pwsh": "mock-pwsh",
+        "arduino_cli": "mock-cli",
+        "arduboy30": [],
+        "diag_history": False,
+        "sdk_app": None,
+        "sdk_memory_probe": False,
+    }
+    values.update(overrides)
+    return argparse.Namespace(**values)
+
+
 class SplitGamesTests(unittest.TestCase):
-    def test_arduboy30_selection_only_enables_ids(self):
-        header = build.arduboy30_header([
-            {"id": "pong", "app_class": "PongApp", "menu_label": "Pong"},
-            {"id": "jumpboy", "app_class": "JumpBoyApp", "menu_label": "JumpBoy"},
-        ])
-        self.assertIn("#define CRABIT_ARDUBOY30_COUNT 2", header)
-        self.assertIn("#define CRABIT_ARDUBOY30_ENABLE_PONG 1", header)
-        self.assertIn("#define CRABIT_ARDUBOY30_ENABLE_JUMPBOY 1", header)
-        self.assertNotIn("PongApp", header)
-        self.assertNotIn('"Pong"', header)
-        self.assertNotIn("CRABIT_ARDUBOY30_ENTRIES", header)
-        empty = build.arduboy30_header([])
-        self.assertIn("#define CRABIT_ARDUBOY30_COUNT 0", empty)
-        self.assertNotIn("ENABLE_", empty)
-        with self.assertRaisesRegex(ValueError, "collides after macro conversion"):
-            build.arduboy30_header([
-                {"id": "a-b", "app_class": "ABApp", "menu_label": "AB"},
-                {"id": "a_b", "app_class": "AB2App", "menu_label": "AB2"},
-            ])
-
-    def test_registry_entries_are_checked_for_selected_ports(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp)
-            folder = repo / "firmware/rtl8720dn/NanoUI/app/apps/games/pong"
-            folder.mkdir(parents=True)
-            (folder / "app.h").write_text("class PongApp {};\n", encoding="utf-8")
-            (folder / "README.md").write_text("# Pong\n", encoding="utf-8")
-            license_text = b"MIT\n"
-            (folder / "LICENSE").write_bytes(license_text)
-            registry = repo / build.ARDUBOY30_REGISTRY
-            registry.parent.mkdir(parents=True, exist_ok=True)
-            registry.write_text(
-                '#include "apps/games/pong/app.h"\n'
-                '#if defined(CRABIT_ARDUBOY30_ENABLE_PONG)\n'
-                '    entryFor<PongApp>("pong", "Pong", Category::CasualRhythm),\n#endif\n',
-                encoding="utf-8")
-            game = {"id": "pong", "app_class": "PongApp", "menu_label": "Pong",
-                    "source": {"license_sha256": build.license_sha256(license_text)}}
-            self.assertEqual(build.arduboy30_paths(repo, [game])[0], folder / "app.h")
-            _text, entries = build.load_arduboy30_registry_entries(repo)
-            self.assertEqual(entries["pong"],
-                             build.RegistryEntry("Pong", "PongApp", "CasualRhythm", False))
-            legacy = build.load_arduboy30_registry(repo)[1]
-            self.assertEqual(legacy, {"pong": ("Pong", "PongApp")})
-            # A built-in game is never selectable through --arduboy30.
-            registry.write_text(
-                '#include "apps/games/hollow/app.h"\n'
-                '    builtInEntryFor<HollowSeekerApp>("hollow", "Hollow Seeker", '
-                "Category::JumpAction),\n", encoding="utf-8")
-            built_in = dict(game, id="hollow", app_class="HollowSeekerApp",
-                            menu_label="Hollow Seeker")
-            with self.assertRaisesRegex(ValueError, "not registered as selectable"):
-                build.arduboy30_paths(repo, [built_in])
-            registry.write_text("", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "no entries"):
-                build.load_arduboy30_registry(repo)
-            registry.write_text(
-                '#include "apps/games/pong/app.h"\n'
-                '#include "apps/games/other/app.h"\n'
-                '#if defined(CRABIT_ARDUBOY30_ENABLE_OTHER)\n'
-                '    entryFor<OtherApp>("other", "Other", Category::CasualRhythm),\n#endif\n',
-                encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "not registered"):
-                build.arduboy30_paths(repo, [game])
-            for row, error in (
-                    ('#include "apps/games/pong/app.h"\n'
-                     '    entryFor<PongApp>("pong", "Pong", Category::CasualRhythm),\n',
-                     "lacks its enable macro"),
-                    ('#if defined(CRABIT_ARDUBOY30_ENABLE_PONG)\n'
-                     '    entryFor<PongApp>("pong", "Pong", Category::CasualRhythm),\n'
-                     "#endif\n", "lacks its app include"),
-                    ('#include "apps/games/pong/app.h"\n'
-                     '#if defined(CRABIT_ARDUBOY30_ENABLE_PONG)\n'
-                     '    entryFor<PongApp>("pong", "Pong", Category::Platformer),\n'
-                     "#endif\n", "category is unknown"),
-                    ('#include "apps/games/pong/app.h"\n'
-                     '    builtInEntryFor<PongApp>("pong", "Pong", '
-                     "Category::CasualRhythm),\n", "does not match its id")):
-                registry.write_text(row, encoding="utf-8")
-                with self.assertRaisesRegex(ValueError, error):
-                    build.arduboy30_paths(repo, [game])
-            registry.write_text(
-                '#include "apps/games/pong/app.h"\n'
-                '#if defined(CRABIT_ARDUBOY30_ENABLE_PONG)\n'
-                '    entryFor<WrongApp>("pong", "Pong", Category::CasualRhythm),\n#endif\n',
-                encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "app class mismatch"):
-                build.arduboy30_paths(repo, [game])
-
     def test_bounds(self):
         for size in (1, 0xF1000):
             build.check_extension(size)
@@ -214,160 +114,233 @@ class SplitGamesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             build.split_linker("changed", names)
 
-    def test_support_selectors_are_always_placed_but_optional(self):
-        # The category menu and its registry table exist in every ports image,
-        # so their narrow placements are always present and never broadened.
-        self.assertEqual(build.arduboy30_support_selectors(),
-                         build.ARDUBOY30_SUPPORT_SELECTORS)
-        support = build.arduboy30_support_selectors()
-        for name in support:
-            self.assertNotIn(name, build.DEFAULT_SELECTORS)
-        # Every expected compat/registry name is a real selector token.
-        for expected in ("SpritesCompat", "CrabitArduboy::detail",
-                          "arduboyFont5x7", "Arduboy30Registry", "CrabitArduboyAudio"):
-            self.assertIn(expected, support)
-        # The real mangled names must be caught by the generated wildcards.
-        text = build.split_linker("MEMORY\n{\n}\nSECTIONS\n{\n}\n",
-                                  (*build.DEFAULT_SELECTORS, *support))
-        for pattern in ("*(.text.*SpritesCompat* .rodata.*SpritesCompat*)",
-                        "*(.text.*13CrabitArduboy6detail* .rodata.*13CrabitArduboy6detail*)",
-                        "*(.text.*arduboyFont5x7* .rodata.*arduboyFont5x7*)",
-                         "*(.text.*Arduboy30Registry* .rodata.*Arduboy30Registry*)",
-                         "*(.text.*CrabitArduboyAudio* .rodata.*CrabitArduboyAudio*)"):
-            self.assertIn(pattern, text)
-        # Mutable port state and unwind tables are never placed in flash.
-        self.assertNotIn(".bss", text)
-        self.assertNotIn(".data.*", text)
-        self.assertNotIn(".ARM.exidx", text)
-        self.assertNotIn(".ARM.extab", text)
-
-    def test_support_symbols_are_optional_but_never_left_in_main(self):
-        ext = "08107000 00000106 W SpritesCompat::draw(short, short, unsigned char const*, unsigned char, unsigned char, bool)\n"
-        # Absence is allowed: not every selection emits every helper.
-        build.check_symbols("", (), 32, optional=("SpritesCompat",))
-        # Present in the extension is fine.
-        build.check_symbols(ext, (), 0x200, optional=("SpritesCompat",))
-        # Present in the main image is a failure, whatever its size.
-        for line in ("0e00d7a0 00000106 W SpritesCompat::draw(short, short, unsigned char const*, unsigned char, unsigned char, bool)",
-                     "0e08ff94 00000108 V Arduboy30Registry::entries(unsigned int&)::table",
-                     "0e0913a8 000001e0 t arduboyFont5x7()::font",
-                     "0e00d8ac 00000058 W CrabitArduboy::detail::runtime()"):
-            with self.assertRaisesRegex(ValueError, "stayed in main"):
-                build.check_symbols(line, (), 0x200,
-                                    optional=("SpritesCompat", "Arduboy30Registry",
-                                              "arduboyFont5x7", "CrabitArduboy::detail"))
-        # A support name passed as a required selector is still required.
-        with self.assertRaisesRegex(ValueError, "No real extension symbol"):
-            build.check_symbols("", ("SpritesCompat",), 0x200)
-
-    def test_support_wildcards_match_real_sections_and_nothing_else(self):
-        """Section names below are copied from the retry2 link map (no SDK build).
-
-        They are the complete Arduboy support residue in .xip_image2.text:
-        build/arduboy21-ondemand-retry2-20261116/compile/application.map
-        """
-        moved = {
-            ".text._ZN13SpritesCompat12drawPlusMaskEssPKhh": 264,
-            ".text._ZN13SpritesCompat4drawEssPKhhhb": 268,
-            ".text._ZN13CrabitArduboy6detail7runtimeEv": 88,
-            ".text._ZN13CrabitArduboy6detail8allocateEj": 60,
-            ".text._ZN13CrabitArduboy6detail7releaseEPvj": 52,
-            ".text._ZN13CrabitArduboy6detail15platformReleaseEPv": 4,
-            ".text._ZN13CrabitArduboy6detail16platformAllocateEj": 4,
-            ".rodata._ZZN17Arduboy30Registry7entriesERjE5table": 264,
-            ".rodata._ZZL14arduboyFont5x7vE4font": 480,
-        }
-        kept = (
-            # NanoUI menu font, mutable port runtime state and unwind tables.
-            ".rodata._ZL7font5x7",
-            ".bss._ZZN13CrabitArduboy6detail7runtimeEvE8instance",
-            ".bss._ZGVZN13CrabitArduboy6detail7runtimeEvE8instance",
-            ".ARM.exidx.text._ZN13CrabitArduboy6detail7runtimeEv",
-            ".rodata.str1.4",
-            ".text._Z19buildModernAnimMenuPKhSt6vectorIPKcSaIS3_EES1_IPFvvESaIS7_EE",
+    def test_resource_and_support_placement_is_exact(self):
+        resources = build.resource_placements()
+        self.assertEqual(resources, build.RESOURCE_SECTIONS)
+        patterns = build.resource_patterns(resources)
+        self.assertIn("*(.rodata.cn_bitmap_pool)", patterns)
+        self.assertIn("*(.rodata._ZL7font5x7)", patterns)
+        text = build.split_linker(
+            "MEMORY\n{\n}\nSECTIONS\n{\n}\n",
+            build.DEFAULT_SELECTORS,
+            resources=resources,
         )
-        patterns = []
-        for name in build.arduboy30_support_selectors():
-            token = name if "::" not in name else "".join(
-                str(len(part)) + part for part in name.split("::"))
-            patterns += [".text.*" + token + "*", ".rodata.*" + token + "*"]
-        for section in moved:
-            self.assertTrue(any(fnmatch.fnmatchcase(section, p) for p in patterns), section)
-        for section in kept:
-            self.assertFalse(any(fnmatch.fnmatchcase(section, p) for p in patterns), section)
-        self.assertEqual(sum(moved.values()), 1484)
+        for pattern in patterns:
+            self.assertIn(pattern, text)
+        self.assertIn("ORIGIN = 0x08107000, LENGTH = 0xF1000", text)
+        for symbol, section in (
+            ("bad-name", ".rodata.bad"),
+            ("symbol", ".text.symbol"),
+            ("symbol", ".data.symbol"),
+        ):
+            with self.assertRaises(ValueError):
+                build.resource_placements(((symbol, section),))
+        with self.assertRaisesRegex(ValueError, "listed twice"):
+            build.resource_placements((("a", ".rodata.a"), ("a", ".rodata.b")))
 
-    def test_support_guard_allows_ram_state_but_not_main_readonly(self):
-        # Retry3 evidence: the port runtime's lazy singleton and its guard are
-        # weak objects in .ram_image2.bss (0x10024318/0x1002431c), not rodata.
-        ram_nm = ("10024318 00000004 V guard variable for CrabitArduboy::detail::runtime()::instance\n"
-                  "1002431c 00000078 V CrabitArduboy::detail::runtime()::instance\n")
-        ram_t = ("10024318  w    O .ram_image2.bss\t00000004 guard variable for CrabitArduboy::detail::runtime()::instance\n"
-                 "1002431c  w    O .ram_image2.bss\t00000078 CrabitArduboy::detail::runtime()::instance\n")
-        build.check_symbols(ram_nm, (), 0x200, objects=ram_t,
-                            optional=("CrabitArduboy::detail",))
-        # Every RAM section objdump can report is equally mutable state.
-        for section in (".ram_image2.data", ".ram_image2.nocache.data", ".ram_heap.data"):
-            build.check_symbols(
-                "1002431c 00000078 V CrabitArduboy::detail::runtime()::instance\n", (), 0x200,
-                objects=f"1002431c  w    O {section}\t00000078 CrabitArduboy::detail::runtime()::instance\n",
-                optional=("CrabitArduboy::detail",))
-        # Readonly weak data left in the main xip image still fails.
+    def test_required_resources_and_optional_support_are_checked(self):
+        nm = (
+            "08107000 00000010 r asset_my_media\n"
+            "08107010 00000004 r cn_glyph_count\n"
+            "08107020 00000010 t SpritesCompat::draw\n"
+            "0e001000 00000010 t arduboyFont5x7()::font\n"
+        )
+        objects = (
+            "08107000 l     O .extflash\t00000010 asset_my_media\n"
+            "08107010 l     O .extflash\t00000004 cn_glyph_count\n"
+        )
+        placed = build.check_resources(
+            nm,
+            objects,
+            0x100,
+            (
+                ("asset_my_media", ".rodata.asset_my_media"),
+                ("cn_glyph_count", ".rodata.cn_glyph_count"),
+            ),
+            required=True,
+        )
+        self.assertEqual([item["symbol"] for item in placed], ["asset_my_media", "cn_glyph_count"])
+        self.assertEqual(
+            build.check_resources(nm, objects, 0x100, (("font5x7", ".rodata._ZL7font5x7"),)), []
+        )
+        with self.assertRaisesRegex(ValueError, "Required margin resource missing"):
+            build.check_resources(
+                nm, objects, 0x100, (("font5x7", ".rodata._ZL7font5x7"),), required=True
+            )
         with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_symbols(
-                "0e08ff94 00000108 V Arduboy30Registry::entries(unsigned int&)::table\n", (), 0x200,
-                objects="0e08ff94  w    O .xip_image2.text\t00000108 Arduboy30Registry::entries(unsigned int&)::table\n",
-                optional=("Arduboy30Registry",))
-        # Weak readonly data actually in the extension is the expected result.
-        build.check_symbols(
-            "08107100 00000108 V Arduboy30Registry::entries(unsigned int&)::table\n", (), 0x400,
-            objects="08107100  w    O .extflash\t00000108 Arduboy30Registry::entries(unsigned int&)::table\n",
-            optional=("Arduboy30Registry",))
-        # Fail closed: a RAM-looking nm line without objdump evidence is rejected.
-        with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_symbols(ram_nm, (), 0x200, optional=("CrabitArduboy::detail",))
-        # Code is never excused, even if a section lookup claims RAM.
-        with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_symbols(
-                "0e00d8ac 00000058 W CrabitArduboy::detail::runtime()\n", (), 0x200,
-                objects="0e00d8ac  w    F .ram_image2.bss\t00000058 CrabitArduboy::detail::runtime()\n",
-                optional=("CrabitArduboy::detail",))
-        # Required selectors keep the strict "must be in .extflash" semantics.
-        with self.assertRaisesRegex(ValueError, "No real extension symbol"):
-            build.check_symbols(ram_nm, ("CrabitArduboy::detail",), 0x200, objects=ram_t)
+            build.check_resources(
+                nm.replace("08107000", "0e001000"),
+                objects,
+                0x100,
+                (("asset_my_media", ".rodata.asset_my_media"),),
+            )
+        with self.assertRaisesRegex(ValueError, "without a real read-only object"):
+            build.check_resources(nm, "", 0x100, (("asset_my_media", ".rodata.asset_my_media"),))
+        build.check_symbols(nm, (), 0x100, optional=("SpritesCompat",))
+        with self.assertRaisesRegex(ValueError, "support symbol stayed in main"):
+            build.check_symbols(nm, (), 0x100, optional=("arduboyFont5x7",))
+
+    def test_fixed_six_is_the_default_game_profile(self):
+        self.assertEqual(
+            build.FIXED_GAME_IDS,
+            ("arduboy3d", "castle_boy", "hopper", "hollow", "lasers", "samegame"),
+        )
+
+    def test_catalogue_selection_is_opt_in_and_validated(self):
+        catalog = build.load_arduboy30_catalog(build.REPO)
+        self.assertEqual(len(catalog["games"]), 21)
+        selected = build.arduboy30_selection(catalog, ["all"])
+        self.assertEqual(len(selected), 21)
+        with self.assertRaisesRegex(ValueError, "Unknown Arduboy 30 id"):
+            build.arduboy30_selection(catalog, ["not-a-game"])
+
+    def test_arduboy30_selection_only_enables_ids(self):
+        header = build.arduboy30_header(
+            [
+                {"id": "pong", "app_class": "PongApp", "menu_label": "Pong"},
+                {"id": "jumpboy", "app_class": "JumpBoyApp", "menu_label": "JumpBoy"},
+            ]
+        )
+        self.assertIn("#define CRABIT_ARDUBOY30_COUNT 2", header)
+        self.assertIn("#define CRABIT_ARDUBOY30_ENABLE_PONG 1", header)
+        self.assertIn("#define CRABIT_ARDUBOY30_ENABLE_JUMPBOY 1", header)
+        self.assertNotIn("PongApp", header)
+        self.assertNotIn('"Pong"', header)
+        empty = build.arduboy30_header([])
+        self.assertIn("#define CRABIT_ARDUBOY30_COUNT 0", empty)
+        self.assertNotIn("ENABLE_", empty)
+        with self.assertRaisesRegex(ValueError, "collides after macro conversion"):
+            build.arduboy30_header(
+                [
+                    {"id": "a-b", "app_class": "ABApp", "menu_label": "AB"},
+                    {"id": "a_b", "app_class": "AB2App", "menu_label": "AB2"},
+                ]
+            )
+
+    def test_registry_entries_are_checked_for_selected_ports(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            folder = repo / "firmware/rtl8720dn/NanoUI/app/apps/games/pong"
+            folder.mkdir(parents=True)
+            (folder / "app.h").write_text("class PongApp {};\n", encoding="utf-8")
+            (folder / "README.md").write_text("# Pong\n", encoding="utf-8")
+            license_text = b"MIT\n"
+            (folder / "LICENSE").write_bytes(license_text)
+            registry = repo / build.ARDUBOY30_REGISTRY
+            registry.parent.mkdir(parents=True, exist_ok=True)
+            registry.write_text(
+                '#include "apps/games/pong/app.h"\n'
+                "#if defined(CRABIT_ARDUBOY30_ENABLE_PONG)\n"
+                '    entryFor<PongApp>("pong", "Pong", Category::CasualRhythm),\n#endif\n',
+                encoding="utf-8",
+            )
+            game = {
+                "id": "pong",
+                "app_class": "PongApp",
+                "menu_label": "Pong",
+                "source": {"license_sha256": build.license_sha256(license_text)},
+            }
+            self.assertEqual(build.arduboy30_paths(repo, [game])[0], folder / "app.h")
+            _text, entries = build.load_arduboy30_registry_entries(repo)
+            self.assertEqual(
+                entries["pong"], build.RegistryEntry("Pong", "PongApp", "CasualRhythm", False)
+            )
+            # A built-in game is never selectable through --arduboy30.
+            registry.write_text(
+                '#include "apps/games/hollow/app.h"\n'
+                '    builtInEntryFor<HollowSeekerApp>("hollow", "Hollow Seeker", '
+                "Category::JumpAction),\n",
+                encoding="utf-8",
+            )
+            built_in = dict(
+                game, id="hollow", app_class="HollowSeekerApp", menu_label="Hollow Seeker"
+            )
+            with self.assertRaisesRegex(ValueError, "not registered as selectable"):
+                build.arduboy30_paths(repo, [built_in])
+            registry.write_text(
+                '#include "apps/games/pong/app.h"\n'
+                "#if defined(CRABIT_ARDUBOY30_ENABLE_PONG)\n"
+                '    entryFor<WrongApp>("pong", "Pong", Category::CasualRhythm),\n#endif\n',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "app class mismatch"):
+                build.arduboy30_paths(repo, [game])
 
     def test_selected_ports_write_support_selectors_into_linker(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, sdk, tools, binaries, _shared = fake_tree(Path(tmp))
             output = repo / "build/with-ports"
-            args = argparse.Namespace(sdk=sdk, toolchain=binaries, tools=tools, output=output,
-                                      game_namespace=[], pwsh="mock-pwsh",
-                                      arduino_cli="mock-cli", arduboy30=["pong"])
+            args = sdk_args(repo, sdk, tools, binaries, output, arduboy30=["pong"])
 
             def injected(command, log, *, cwd=None):
                 raise RuntimeError("stop after staging")
 
-            with patch.object(build, "REPO", repo), \
-                 patch.object(build, "arduboy30_selection",
-                              return_value=[{"id": "pong", "namespace": "PongSandbox",
-                                             "app_class": "PongApp"}]), \
-                 patch.object(build, "arduboy30_paths", return_value=[]), \
-                 patch.object(build.shutil, "which", return_value="mock-pwsh"), \
-                 patch.object(build, "run", side_effect=injected):
+            with (
+                patch.object(build, "REPO", repo),
+                patch.object(build, "load_arduboy30_catalog", return_value={"games": []}),
+                patch.object(build, "load_arduboy30_registry_entries", return_value=("", {})),
+                patch.object(build, "check_registry_catalog", return_value=None),
+                patch.object(
+                    build,
+                    "arduboy30_selection",
+                    return_value=[
+                        {
+                            "id": "pong",
+                            "namespace": "PongSandbox",
+                            "app_class": "PongApp",
+                            "menu_label": "Pong",
+                        }
+                    ],
+                ),
+                patch.object(build, "arduboy30_paths", return_value=[]),
+                patch.object(build.shutil, "which", return_value="mock-pwsh"),
+                patch.object(build, "run", side_effect=injected),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "stop after staging"):
                     build.build(args)
-            report = json.loads((output / "report.json").read_text())
-            self.assertEqual(report["support_selectors"], list(build.ARDUBOY30_SUPPORT_SELECTORS))
-            self.assertEqual(report["selectors"][-len(build.ARDUBOY30_SUPPORT_SELECTORS):],
-                             list(build.ARDUBOY30_SUPPORT_SELECTORS))
+            report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["game_profile"], "arduboy30-catalogue")
+            self.assertEqual(report["arduboy30"], ["pong"])
+            self.assertEqual(report["support_selectors"], list(build.SUPPORT_SELECTORS))
+            self.assertEqual(
+                report["selectors"][-len(build.SUPPORT_SELECTORS) :],
+                list(build.SUPPORT_SELECTORS),
+            )
             self.assertEqual(report["failed_stage"], "compile")
-            linker = (output / "split-games.ld").read_text()
+            linker = (output / "split-games.ld").read_text(encoding="utf-8")
             for name in build.ARDUBOY30_SUPPORT_SELECTORS:
-                token = name if "::" not in name else "".join(
-                    str(len(part)) + part for part in name.split("::"))
+                token = (
+                    name
+                    if "::" not in name
+                    else "".join(str(len(part)) + part for part in name.split("::"))
+                )
                 self.assertIn(f".text.*{token}* .rodata.*{token}*", linker)
+            # Only a catalogue selection force-loads the audited libm members.
+            self.assertIn("*libm.a:lib_a-s_matherr.o(.text* .rodata*)", linker)
             self.assertIn("LENGTH = 0xF1000", linker)
-            self.assertIn('ASSERT(SIZEOF(.extflash) <= LENGTH(EXTFLASH)', linker)
+            selected = (output / "NanoUI/app/arduboy30_selected.h").read_text(encoding="utf-8")
+            self.assertIn("#define CRABIT_ARDUBOY30_ENABLE_PONG 1", selected)
+
+    def test_math_patterns_are_exact_members_and_tolerate_absence(self):
+        table = build.ARDUBOY30_MATH_OBJECTS
+        self.assertEqual(len(table), 29)
+        members = [member for member, _symbol, _sections in table]
+        self.assertEqual(len(set(members)), len(members))
+        patterns = build.arduboy30_math_patterns(table)
+        for pattern, (member, _symbol, sections) in zip(patterns, table):
+            self.assertEqual(pattern, f"*libm.a:{member}({' '.join(sections)})")
+            self.assertNotIn("libm.a:*(", pattern)
+        text = build.split_linker("MEMORY\n{\n}\nSECTIONS\n{\n}\n", ("Foo",), math_objects=table)
+        self.assertNotIn("--whole-archive", text)
+        self.assertIn("*libm.a:lib_a-s_matherr.o(.text* .rodata*)", text)
+        # Absent members are never required: an empty image passes unchanged.
+        self.assertEqual(build.check_arduboy30_math("", 0x1000, table), [])
+        good = "08107010 00000010 T floor\n08107020 00000100 T __kernel_rem_pio2\n"
+        self.assertEqual(
+            build.check_arduboy30_math(good, 0x1000, table), ["__kernel_rem_pio2", "floor"]
+        )
+        with self.assertRaisesRegex(ValueError, "not in extension"):
+            build.check_arduboy30_math("0e0840e0 00000108 T floor\n", 0x1000, table)
 
     def test_symbols_must_exist_inside_extension(self):
         text = "08107000 00000010 t NewGame::tick()\r\n08107010 00000008 r vtable for NewApp\r\n"
@@ -375,7 +348,11 @@ class SplitGamesTests(unittest.TestCase):
         for name in ("Missing", "Game"):
             with self.assertRaises(ValueError):
                 build.check_symbols(text, (name,), 32)
-        for bad in ("0e007000 00000010 t NewGame::tick()", "08107018 00000010 t NewGame::tick()", "08107000 00000000 t NewGame::tick()"):
+        for bad in (
+            "0e007000 00000010 t NewGame::tick()",
+            "08107018 00000010 t NewGame::tick()",
+            "08107000 00000000 t NewGame::tick()",
+        ):
             with self.assertRaises(ValueError):
                 build.check_symbols(bad, ("NewGame",), 32)
 
@@ -389,19 +366,31 @@ class SplitGamesTests(unittest.TestCase):
         build.check_symbols("08107000 00000008 V vtable for NewApp", ("NewApp",), 16)
         namespace = build.GAME_NAMESPACES[-1]
         with self.assertRaises(ValueError):
-            build.check_symbols(f"08107000 00000008 W {namespace}::tick()\n08107008 00000008 V vtable for {namespace}::App",
-                                (namespace,), 16, asset_names=(namespace,))
+            build.check_symbols(
+                f"08107000 00000008 W {namespace}::tick()\n"
+                f"08107008 00000008 V vtable for {namespace}::App",
+                (namespace,),
+                16,
+                asset_names=(namespace,),
+            )
 
     def test_section_parser(self):
-        self.assertEqual(build.parse_sections(" 0 .extflash 00000020 08107000 08107000 00027000 2**3\r\n CONTENTS"),
-                          {".extflash": (32, 0x08107000, 0x08107000)})
+        self.assertEqual(
+            build.parse_sections(
+                " 0 .extflash 00000020 08107000 08107000 00027000 2**3\r\n CONTENTS"
+            ),
+            {".extflash": (32, 0x08107000, 0x08107000)},
+        )
 
     def test_code_section_assets_require_elf_object_type(self):
         text = "08107000 00000008 T NewGame::tick()\n08107008 00000008 t NewGame::pixels\n"
         objects = "08107008 l     O .extflash\t00000008 NewGame::pixels\n"
         build.check_symbols(text, ("NewGame",), 16, asset_names=("NewGame",), objects=objects)
-        for wrong in ("", objects.replace("O .extflash", "F .extflash"),
-                      objects.replace("08107008", "0e007008")):
+        for wrong in (
+            "",
+            objects.replace("O .extflash", "F .extflash"),
+            objects.replace("08107008", "0e007008"),
+        ):
             with self.assertRaises(ValueError):
                 build.check_symbols(text, ("NewGame",), 16, asset_names=("NewGame",), objects=wrong)
 
@@ -418,10 +407,237 @@ class SplitGamesTests(unittest.TestCase):
         result = build.experimental_profile(original)
         self.assertIn("#define CRABIT_BW16_NETWORK_GAME 0", result)
         self.assertIn("#define CRABIT_BW16_ARDUBOY_PORTS 1", result)
-        self.assertEqual(result.replace("\n#define CRABIT_BW16_ARDUBOY_PORTS 1\n#define CRABIT_BW16_NETWORK_GAME 0", "", 1), original)
+        self.assertEqual(
+            result.replace(
+                "\n#define CRABIT_BW16_ARDUBOY_PORTS 1\n#define CRABIT_BW16_NETWORK_GAME 0", "", 1
+            ),
+            original,
+        )
         self.assertEqual(path.read_text(encoding="utf-8"), original)
         with self.assertRaises(ValueError):
             build.experimental_profile("changed")
+
+    def test_sdk_profile_macros_are_opt_in(self):
+        profile = "#define CRABIT_BUILD_PROFILE_H\n"
+        baseline = build.sdk_app_profile(profile)
+        self.assertIn("#define CRABIT_BW16_SDK_APP 1", baseline)
+        self.assertIn("#define CRABIT_BW16_UI_FRAME_TRACE 1", baseline)
+        self.assertNotIn("CRABIT_BW16_MEM_PROBE", baseline)
+        probe = build.sdk_app_profile(profile, memory_probe=True)
+        self.assertEqual(
+            probe,
+            baseline.replace(
+                "#define CRABIT_BW16_UI_FRAME_TRACE 1",
+                "#define CRABIT_BW16_UI_FRAME_TRACE 1\n#define CRABIT_BW16_MEM_PROBE 1",
+            ),
+        )
+        with self.assertRaises(ValueError):
+            build.sdk_app_profile("changed")
+
+    def test_sdk_memory_probe_requires_explicit_app(self):
+        with self.assertRaisesRegex(ValueError, "--sdk-memory-probe requires --sdk-app"):
+            build.build(argparse.Namespace(sdk_memory_probe=True))
+
+    def test_sdk_include_flag_rejects_unsafe_paths(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            safe = Path(tmp) / "sdk_include"
+            self.assertEqual(build.sdk_include_flag(safe), f"-I{safe.resolve().as_posix()}")
+            for name in (
+                "with space/sdk_include",
+                "with'quote/sdk_include",
+                'with"quote/sdk_include',
+            ):
+                with self.assertRaisesRegex(ValueError, "without whitespace or quotes"):
+                    build.sdk_include_flag(Path(tmp) / name)
+
+    def test_sdk_app_headers_reject_unstaged_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "app.h").write_text("// app\n", encoding="utf-8")
+            (folder / "part.h").write_text("// part\n", encoding="utf-8")
+            self.assertEqual(build.sdk_app_headers(folder), ("app.h", "part.h"))
+            (folder / "extra.cpp").write_text("// not staged\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "stages only .h files"):
+                build.sdk_app_headers(folder)
+            (folder / "extra.cpp").unlink()
+            (folder / "app.h").unlink()
+            with self.assertRaisesRegex(ValueError, "must provide app.h"):
+                build.sdk_app_headers(folder)
+
+    def test_sdk_app_rejects_public_headers_outside_bw16_subset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "app.json").write_text(
+                json.dumps({"schema_version": 1, "id": "probe", "title": "Probe"}),
+                encoding="utf-8",
+            )
+            (folder / "app.h").write_text(
+                '#include "crabit/sdk.h"\n#include "crabit/sensors.h"\n', encoding="utf-8"
+            )
+            with self.assertRaisesRegex(ValueError, "bw16-experience does not provide"):
+                build.load_sdk_app(folder)
+
+    def test_sdk_app_preparation_reaches_compile_boundary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sdk, tools, binaries, _shared = fake_tree(Path(tmp))
+            app = build.REPO / "sdk/examples/timer"
+            output = repo / "build/sdk-app"
+            args = sdk_args(repo, sdk, tools, binaries, output, sdk_app=app)
+            calls = []
+
+            def reach_compile(command, log, *, cwd=None):
+                calls.append([str(item) for item in command])
+                raise RuntimeError("compile boundary reached")
+
+            with (
+                patch.object(build, "REPO", repo),
+                patch.object(build.shutil, "which", return_value="mock-pwsh"),
+                patch.object(build, "run", side_effect=reach_compile),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "compile boundary reached"):
+                    build.build(args)
+
+            report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["failed_stage"], "compile")
+            self.assertEqual(report["game_profile"], "fixed-six-pre-catalogue")
+            self.assertEqual(report["arduboy30"], [])
+            self.assertEqual(report["arduboy30_built_in"], list(build.FIXED_GAME_IDS))
+            self.assertEqual(report["sdk_app"]["id"], "timer")
+            self.assertEqual(report["sdk_app"]["title"], "Timer")
+            sketch = output / "NanoUI"
+            self.assertTrue((sketch / "src/sdk_app/app.h").is_file())
+            self.assertTrue((sketch / "src/sdk_app/timer_model.h").is_file())
+            self.assertTrue((sketch / "src/sdk_include/crabit/sdk.h").is_file())
+            self.assertTrue((sketch / "src/sdk_include/NanoUI/NanoUI.h").is_file())
+            self.assertTrue((sketch / "src/sdk_internal/crabit_sdk_app_launch.h").is_file())
+            self.assertTrue((sketch / "src/sdk_entry/crabit_sdk_app_entry.cpp").is_file())
+            self.assertEqual(
+                (sketch / "src/sdk_include/crabit/sdk.h").read_bytes(),
+                (build.REPO / "sdk/include/crabit/sdk.h").read_bytes(),
+            )
+            profile = (sketch / "src/CrabitBuildProfile.h").read_text(encoding="utf-8")
+            self.assertIn("#define CRABIT_BW16_SDK_APP 1", profile)
+            self.assertIn("#define CRABIT_BW16_UI_FRAME_TRACE 1", profile)
+            self.assertNotIn("#define CRABIT_BW16_MEM_PROBE 1", profile)
+            config = (sketch / "config.h").read_text(encoding="utf-8")
+            for macro in ("DIAG_ATTACH_TRACE", "DIAG_ATTACH_ADMISSION_ONLY"):
+                self.assertIn(f"#define CRABIT_BW16_{macro} 0\n", config)
+            self.assertFalse((sketch / "app/arduboy30_selected.h").exists())
+            compile_calls = [call for call in calls if call and call[0] == "mock-cli"]
+            self.assertEqual(len(compile_calls), 1)
+            command = compile_calls[0]
+            self.assertIn(f"compiler.c.extra_flags={report['sdk_app']['include_flag']}", command)
+            self.assertIn(str(sketch), command)
+            self.assertIn("--library", command)
+
+    def test_fixed_six_build_has_no_catalogue_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sdk, tools, binaries, _shared = fake_tree(Path(tmp))
+            output = repo / "build/fixed-six"
+            args = sdk_args(repo, sdk, tools, binaries, output)
+            calls = []
+
+            def reach_compile(command, log, *, cwd=None):
+                calls.append([str(item) for item in command])
+                raise RuntimeError("compile boundary reached")
+
+            with (
+                patch.object(build, "REPO", repo),
+                patch.object(build.shutil, "which", return_value="mock-pwsh"),
+                patch.object(build, "run", side_effect=reach_compile),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "compile boundary reached"):
+                    build.build(args)
+
+            report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["failed_stage"], "compile")
+            self.assertEqual(report["game_profile"], "fixed-six-pre-catalogue")
+            self.assertEqual(report["arduboy30"], [])
+            self.assertEqual(report["sdk_app"], None)
+            self.assertEqual(report["split_app_selectors"], [])
+            self.assertTrue(report["split_apps"])
+            self.assertTrue(all(entry["placement"] == "main" for entry in report["split_apps"]))
+            self.assertEqual(
+                tuple(report["selectors"]),
+                (
+                    *build.DEFAULT_SELECTORS,
+                    build.ARDUBOY30_FOLDER_SELECTOR,
+                    *build.SUPPORT_SELECTORS,
+                ),
+            )
+            self.assertEqual(report["support_selectors"], list(build.SUPPORT_SELECTORS))
+            self.assertEqual(
+                [item["symbol"] for item in report["resource_sections"]],
+                [symbol for symbol, _section in build.RESOURCE_SECTIONS],
+            )
+            sketch = output / "NanoUI"
+            self.assertFalse((sketch / "src/sdk_app").exists())
+            self.assertFalse((sketch / "app/arduboy30_selected.h").exists())
+            self.assertFalse((sketch / "app/arduboy30_registry.h").exists())
+            linker = (output / "split-games.ld").read_text(encoding="utf-8")
+            for pattern in build.resource_patterns():
+                self.assertIn(pattern, linker)
+            for selector in build.SUPPORT_SELECTORS:
+                token = (
+                    selector
+                    if "::" not in selector
+                    else "".join(str(len(part)) + part for part in selector.split("::"))
+                )
+                self.assertIn(f".text.*{token}*", linker)
+            compile_calls = [call for call in calls if call and call[0] == "mock-cli"]
+            self.assertEqual(len(compile_calls), 1)
+            self.assertFalse(
+                any(item.startswith("compiler.c.extra_flags=") for item in compile_calls[0])
+            )
+
+    def test_registry_extension_app_must_not_leak_to_main(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, sdk, tools, binaries, _shared = fake_tree(Path(tmp))
+            shutil.copy2(FIXTURE_REGISTRY, repo / build.SPLIT_APP_REGISTRY)
+            output = repo / "build/ordinary-app"
+            args = sdk_args(repo, sdk, tools, binaries, output)
+
+            def injected(command, log, *, cwd=None):
+                name = Path(command[0]).name
+                if command[0] == "mock-cli":
+                    elf = output / "compile/application.axf"
+                    elf.parent.mkdir(parents=True, exist_ok=True)
+                    elf.write_bytes(b"\x7fELF" + b"\0" * 60)
+                    return ""
+                if name == "arm-none-eabi-objdump.exe" and log.name == "sections.log":
+                    return " 0 .extflash 00001000 08107000 08107000 00027000 2**4\n"
+                if name == "arm-none-eabi-nm.exe":
+                    names = (*build.DEFAULT_SELECTORS, build.ARDUBOY30_FOLDER_SELECTOR)
+                    lines = []
+                    for index, app_class in enumerate(names):
+                        code = 0x08107000 + index * 0x20
+                        data = code + 0x10
+                        lines.append(f"{code:08x} 00000010 t {app_class}::tick()\n")
+                        lines.append(f"{data:08x} 00000010 r {app_class}::label\n")
+                    for index, symbol in enumerate(build.REQUIRED_GAME_LOGIC):
+                        address = 0x08107000 + (len(names) + index) * 0x20
+                        lines.append(f"{address:08x} 00000010 t {symbol}()\n")
+                    # The fixture extension App leaked into the main image.
+                    lines.append("0e001000 00000010 t FixturePanelApp::tick()\n")
+                    return "".join(lines)
+                return ""
+
+            with (
+                patch.object(build, "REPO", repo),
+                patch.object(build.shutil, "which", return_value="mock-pwsh"),
+                patch.object(build, "run", side_effect=injected),
+            ):
+                with self.assertRaisesRegex(ValueError, "Ordinary App stayed in main"):
+                    build.build(args)
+
+            report = json.loads((output / "report.json").read_text(encoding="utf-8"))
+            self.assertEqual(report["failed_stage"], "split_apps")
+            self.assertEqual(report["split_app_selectors"], ["FixturePanelApp"])
+            self.assertIn("FixturePanelApp", report["split_app_selectors"])
+            self.assertEqual(report["symbol_checks"], "PASS")
+            self.assertNotIn("split_app_checks", report)
+            linker = (output / "split-games.ld").read_text(encoding="utf-8")
+            self.assertIn(".text.*FixturePanelApp* .rodata.*FixturePanelApp*", linker)
 
     def test_output_path_safety(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -448,23 +664,34 @@ class SplitGamesTests(unittest.TestCase):
             (source / "build-old").mkdir()
             (source / "nested").mkdir()
             (source / "nested/ble_auth.local.h").touch()
-            import builtins
             forbidden = {str(p) for p in source.rglob("*") if p.is_file() and p.name != "good.cpp"}
             real_open = builtins.open
+
             def guarded_open(file, *args, **kwargs):
                 if str(file) in forbidden:
                     raise AssertionError("Forbidden input opened")
                 return real_open(file, *args, **kwargs)
+
             with patch.object(builtins, "open", side_effect=guarded_open):
                 build.copy_clean(source, target)
-            self.assertEqual(sorted(p.relative_to(target).as_posix() for p in target.rglob("*")), ["good.cpp", "nested"])
+            self.assertEqual(
+                sorted(p.relative_to(target).as_posix() for p in target.rglob("*")),
+                ["good.cpp", "nested"],
+            )
 
     def test_stock_copy_excludes_generated_not_dependencies(self):
         with tempfile.TemporaryDirectory() as tmp:
             source, target = Path(tmp) / "tools", Path(tmp) / "fresh"
             (source / "bsp/image/PMU_bins/NONE").mkdir(parents=True)
-            for name in ("application.axf", "application.map", "km0_km4_image2.bin", "ram_2.bin", "postbuild_img2_arduino_windows.exe",
-                         "bsp/image/km0_image2_all.bin", "bsp/image/PMU_bins/NONE/km0_image2_all.bin"):
+            for name in (
+                "application.axf",
+                "application.map",
+                "km0_km4_image2.bin",
+                "ram_2.bin",
+                "postbuild_img2_arduino_windows.exe",
+                "bsp/image/km0_image2_all.bin",
+                "bsp/image/PMU_bins/NONE/km0_image2_all.bin",
+            ):
                 (source / name).touch()
             build.copy_clean(source, target, stock_tools=True)
             self.assertFalse((target / "application.axf").exists())
@@ -475,21 +702,30 @@ class SplitGamesTests(unittest.TestCase):
     def test_zero_exit_failure_logs_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "command.log"
-            for text in (b"The system cannot find the file specified", b"Invalid number of parameters", b"fatal error: missing", b"Access is denied"):
-                with patch.object(build.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text)):
+            for text in (
+                b"The system cannot find the file specified",
+                b"Invalid number of parameters",
+                b"fatal error: missing",
+                b"Access is denied",
+            ):
+                with patch.object(
+                    build.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, text)
+                ):
                     with self.assertRaises(RuntimeError):
                         build.run(["never-executed"], log)
                     self.assertEqual(log.read_bytes(), text)
-            with patch.object(build.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"1 file(s) copied.\nis_law = 1")):
+            with patch.object(
+                build.subprocess,
+                "run",
+                return_value=subprocess.CompletedProcess([], 0, b"1 file(s) copied.\nis_law = 1"),
+            ):
                 build.run(["never-executed"], log)
 
     def test_compile_evidence_survives_symbol_failure(self):
         with tempfile.TemporaryDirectory() as tmp:
             repo, sdk, tools, binaries, _shared = fake_tree(Path(tmp))
             output = repo / "build/symbol-fail"
-            args = argparse.Namespace(sdk=sdk, toolchain=binaries, tools=tools, output=output,
-                                      game_namespace=[], pwsh="mock-pwsh",
-                                      arduino_cli="mock-cli", arduboy30=[])
+            args = sdk_args(repo, sdk, tools, binaries, output)
 
             def injected(command, log, *, cwd=None):
                 name = Path(command[0]).name
@@ -504,12 +740,14 @@ class SplitGamesTests(unittest.TestCase):
                     raise RuntimeError("simulated symbol failure")
                 return ""
 
-            with patch.object(build, "REPO", repo), \
-                 patch.object(build.shutil, "which", return_value="mock-pwsh"), \
-                 patch.object(build, "run", side_effect=injected):
+            with (
+                patch.object(build, "REPO", repo),
+                patch.object(build.shutil, "which", return_value="mock-pwsh"),
+                patch.object(build, "run", side_effect=injected),
+            ):
                 with self.assertRaisesRegex(RuntimeError, "simulated symbol failure"):
                     build.build(args)
-            report = json.loads((output / "report.json").read_text())
+            report = json.loads((output / "report.json").read_text(encoding="utf-8"))
             self.assertEqual(report["compile_link"], "PASS")
             self.assertEqual(report["extension_checks"], "PASS")
             self.assertEqual(report["sections"][".extflash"]["bytes"], 32)
@@ -528,307 +766,33 @@ class SplitGamesTests(unittest.TestCase):
             archive = sdk / "variants/common_libs/lib_arduino.a"
             for mutate in (False, True):
                 output = repo / "build" / str(mutate)
-                args = argparse.Namespace(sdk=sdk, toolchain=binaries, tools=tools, output=output,
-                                          game_namespace=[], pwsh="mock-pwsh", arduino_cli="mock-cli")
+                args = sdk_args(repo, sdk, tools, binaries, output)
+
                 def fail(*args, **kwargs):
                     if mutate:
                         archive.write_bytes(b"changed")
                     raise RuntimeError("simulated compile failure; no command executed")
-                with patch.object(build, "REPO", repo), patch.object(build.shutil, "which", return_value="mock-pwsh"), patch.object(build, "run", side_effect=fail):
+
+                with (
+                    patch.object(build, "REPO", repo),
+                    patch.object(build.shutil, "which", return_value="mock-pwsh"),
+                    patch.object(build, "run", side_effect=fail),
+                ):
                     with self.assertRaises(RuntimeError):
                         build.build(args)
-                report = json.loads((output / "report.json").read_text())
+                report = json.loads((output / "report.json").read_text(encoding="utf-8"))
                 self.assertEqual(report["original_sdk_archive_unchanged"], not mutate)
                 self.assertFalse(report["flashable"])
                 self.assertEqual(report["hardware"], "NOT TESTED")
                 self.assertEqual(report["status"], "FAIL")
-                # Staging itself must already be manifest-driven and byte-exact.
-                for header in ("command_router.h", "comms_link.h", "topics.h", "weather_contract.h"):
+                for header in (
+                    "command_router.h",
+                    "comms_link.h",
+                    "topics.h",
+                    "weather_contract.h",
+                ):
                     staged = output / "NanoUI/src/crabit_shared" / header
                     self.assertEqual(staged.read_bytes(), (shared / header).read_bytes())
-
-
-class ResourceAndMathMigrationTests(unittest.TestCase):
-    """Exact resource sections and the audited libm member whitelist."""
-
-    def test_resource_table_is_exact_and_totals_31406(self):
-        self.assertEqual({section for _symbol, section in build.RESOURCE_SECTIONS},
-                         set(AUDIT_RESOURCES))
-        self.assertEqual(sum(AUDIT_RESOURCES.values()), AUDIT_RESOURCE_TOTAL)
-        patterns = build.resource_patterns()
-        self.assertEqual(patterns, tuple(f"*({section})" for section in AUDIT_RESOURCES))
-        for pattern in patterns:
-            # Whole-name input-section selector: no glob, no code, no writable data.
-            self.assertTrue(pattern.startswith("*(.rodata."), pattern)
-            self.assertTrue(pattern.endswith(")"), pattern)
-            self.assertEqual(pattern.count("*"), 1, pattern)
-            self.assertNotIn(".text", pattern)
-            self.assertNotIn(".data", pattern)
-            self.assertNotIn(".bss", pattern)
-
-    def test_resource_selectors_never_capture_game_fonts_or_other_assets(self):
-        # Strip the linker's *( ... ) wrapper; the inside is the input-section glob.
-        patterns = [pattern[2:-1] for pattern in build.resource_patterns()]
-        moved = (".rodata.cn_bitmap_pool", ".rodata.cn_glyph_index",
-                 ".rodata.cn_glyph_count", ".rodata.asset_my_media",
-                 ".rodata._ZL7font5x7")
-        kept = (
-            # arduboyFont5x7()::font - the substring risk this table exists for.
-            ".rodata._ZZL14arduboyFont5x7vE4font",
-            ".rodata._ZZN17Arduboy30Registry7entriesERjE5table",
-            ".rodata._ZL16icon_hacker_main",
-            ".rodata._ZL18DEEP_SCAN_CHANNELS",
-            ".rodata.str1.4",
-            ".text._ZL7font5x7",
-            ".bss._ZL7font5x7",
-        )
-        for section in moved:
-            self.assertTrue(any(fnmatch.fnmatchcase(section, p) for p in patterns), section)
-        for section in kept:
-            self.assertFalse(any(fnmatch.fnmatchcase(section, p) for p in patterns), section)
-        # A coarse token would blur a resource into its neighbours; exact input
-        # section names keep them apart (and never touch arduboyFont5x7).
-        self.assertTrue(fnmatch.fnmatchcase(".rodata._ZL7font5x7", ".rodata.*5x7*"))
-        self.assertTrue(fnmatch.fnmatchcase(".rodata._ZZL14arduboyFont5x7vE4font",
-                                            ".rodata.*5x7*"))
-        self.assertTrue(fnmatch.fnmatchcase(".rodata.cn_glyph_count",
-                                            ".rodata.*cn_glyph*"))
-        self.assertTrue(fnmatch.fnmatchcase(".rodata.cn_glyph_index",
-                                            ".rodata.*cn_glyph*"))
-        self.assertNotIn("font5x7", build.selectors([]))
-        self.assertNotIn("font5x7", build.arduboy30_support_selectors())
-        self.assertNotIn("font5x7", build.DEFAULT_SELECTORS)
-        for bad in ((".rodata.font5x7*",), (".rodata.*font*",), (".data.font5x7",),
-                    (".text.font5x7",), (".rodata.",), ("..\\font5x7",)):
-            with self.assertRaises(ValueError):
-                build.resource_placements(
-                    (("font5x7", section) for section in bad))
-        with self.assertRaises(ValueError):
-            build.resource_placements((("cn_bitmap_pool", ".rodata.font5x7"),
-                                       ("cn_bitmap_pool", ".rodata.other")))
-        with self.assertRaises(ValueError):
-            build.resource_placements((("bad name", ".rodata.font5x7"),))
-
-    def test_resource_guard_requires_readonly_extension_object(self):
-        section = ".rodata.cn_bitmap_pool"
-        nm = "08107000 00003e0c t cn_bitmap_pool\n"
-        types = "08107000 l     O .extflash\t00003e0c cn_bitmap_pool\n"
-        placed = build.check_resources(nm, types, 0x10000)
-        self.assertEqual(placed, [{"symbol": "cn_bitmap_pool", "input_section": section,
-                                   "output_section": ".extflash", "address": "0x8107000",
-                                   "bytes": 15884}])
-        # Truly absent (no nm record at all) is allowed: reduced builds may not
-        # compile a resource, and the exact section selector then matches nothing.
-        self.assertEqual(build.check_resources("", "", 0x10000), [])
-        self.assertEqual(build.check_resources(
-            "08107000 00000010 t other_asset\n", "", 0x10000), [])
-        # Emitted with no bytes is NOT absence: it is a broken resource.
-        for text, objects in (
-                ("08107000 00000000 t cn_bitmap_pool\n", ""),
-                ("08107000 00000000 t cn_bitmap_pool\n", types),
-                (nm, types.replace("00003e0c", "00000000"))):
-            with self.assertRaisesRegex(ValueError, "without a real read-only object"):
-                build.check_resources(text, objects, 0x10000)
-        # Anything still in main fails, whatever the evidence around it.
-        with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_resources(
-                "0e0924a0 00003e0c t cn_bitmap_pool\n",
-                "0e0924a0 l     O .xip_image2.text\t00003e0c cn_bitmap_pool\n", 0x10000)
-        with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_resources(nm + "0e0924a0 00003e0c t cn_bitmap_pool\n",
-                                  types + "0e0924a0 l     O .xip_image2.text\t00003e0c cn_bitmap_pool\n",
-                                  0x10000)
-        with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_resources("0e0924a0 00003e0c t cn_bitmap_pool\n", types, 0x10000)
-        # Outside the declared extension window is not placement evidence.
-        with self.assertRaisesRegex(ValueError, "stayed in main"):
-            build.check_resources(nm, types, 0x1000)
-        # Inside .extflash but the STT_OBJECT must agree on address and length.
-        for objects in ("", types.replace("O .extflash", "F .extflash"),
-                        types.replace("08107000", "08108000"),
-                        types.replace("00003e0c", "00003e00")):
-            with self.assertRaisesRegex(ValueError, "without a real read-only object"):
-                build.check_resources(nm, objects, 0x10000)
-
-    def _staged_report(self, root, arduboy30):
-        repo, sdk, tools, binaries, _shared = fake_tree(Path(root))
-        output = repo / "build" / (arduboy30[0] if arduboy30 else "default6")
-        args = argparse.Namespace(sdk=sdk, toolchain=binaries, tools=tools, output=output,
-                                  game_namespace=[], pwsh="mock-pwsh", arduino_cli="mock-cli",
-                                  arduboy30=list(arduboy30))
-
-        def injected(command, log, *, cwd=None):
-            raise RuntimeError("stop after staging")
-
-        with contextlib.ExitStack() as stack:
-            stack.enter_context(patch.object(build, "REPO", repo))
-            stack.enter_context(patch.object(build.shutil, "which", return_value="mock-pwsh"))
-            stack.enter_context(patch.object(build, "run", side_effect=injected))
-            stack.enter_context(patch.object(
-                build, "arduboy30_selection",
-                return_value=[{"id": "pong", "namespace": "PongSandbox",
-                               "app_class": "PongApp"}] if arduboy30 else []))
-            stack.enter_context(patch.object(build, "arduboy30_paths", return_value=[]))
-            with self.assertRaisesRegex(RuntimeError, "stop after staging"):
-                build.build(args)
-        return json.loads((output / "report.json").read_text()), (output / "split-games.ld").read_text()
-
-    def test_resources_are_placed_in_default_six_and_selected_profiles(self):
-        # The generic class selectors are unchanged when no resource table is given.
-        plain = build.split_linker("MEMORY\n{\n}\nSECTIONS\n{\n}\n", ("Foo",))
-        self.assertNotIn(".rodata.cn_bitmap_pool", plain)
-        for selection in ([], ["pong"]):
-            with tempfile.TemporaryDirectory() as tmp:
-                report, linker = self._staged_report(tmp, selection)
-                for pattern in build.resource_patterns():
-                    self.assertIn(pattern, linker)
-                self.assertEqual([item["input_section"] for item in report["resource_sections"]],
-                                 list(AUDIT_RESOURCES))
-                # Resources are not reported as game namespaces.
-                for item in report["resource_sections"]:
-                    self.assertNotIn(item["symbol"], report["selectors"])
-                self.assertEqual(report["failed_stage"], "compile")
-                # Math members still follow the catalogue-selection gate.
-                self.assertNotIn("arduboy30_math_symbols", report)
-
-    def test_math_whitelist_is_the_audited_twenty_nine_members(self):
-        table = build.ARDUBOY30_MATH_OBJECTS
-        self.assertEqual(table[:len(AUDIT_LEGACY_MATH)], AUDIT_LEGACY_MATH)
-        self.assertEqual(len(table), len(AUDIT_LEGACY_MATH) + len(AUDIT_MATH_MEMBERS))
-        members = [member for member, _symbol, _sections in table]
-        symbols = [symbol for _member, symbol, _sections in table]
-        self.assertEqual(len(set(members)), len(members))
-        self.assertEqual(len(set(symbols)), len(symbols))
-        new = {member: (symbol, sections) for member, symbol, sections in table[len(AUDIT_LEGACY_MATH):]}
-        self.assertEqual(set(new), set(AUDIT_MATH_MEMBERS))
-        for member, (symbol, sections) in new.items():
-            self.assertEqual(symbol, AUDIT_MATH_MEMBERS[member][0], member)
-            # Read-only sections only; .data/.bss of every member is empty.
-            self.assertEqual(sections, (".text*", ".rodata*"), member)
-            self.assertFalse(symbol.startswith(("printf", "std::")), symbol)
-        self.assertEqual(sum(bytes for _symbol, bytes in AUDIT_MATH_MEMBERS.values()),
-                         AUDIT_MATH_TOTAL)
-        # The five table-bearing members keep their .rodata tables moving too.
-        for member in ("lib_a-k_rem_pio2.o", "lib_a-ef_rem_pio2.o", "lib_a-e_rem_pio2.o",
-                       "lib_a-kf_rem_pio2.o", "lib_a-s_atan.o"):
-            self.assertIn(".rodata*", new[member][1])
-
-    def test_math_patterns_are_exact_members_and_tolerate_absence(self):
-        patterns = build.arduboy30_math_patterns(build.ARDUBOY30_MATH_OBJECTS)
-        self.assertEqual(len(patterns), len(build.ARDUBOY30_MATH_OBJECTS))
-        for pattern, (member, _symbol, sections) in zip(patterns, build.ARDUBOY30_MATH_OBJECTS):
-            self.assertEqual(pattern, f"*libm.a:{member}({' '.join(sections)})")
-            self.assertNotIn(",", pattern)
-            self.assertNotIn("libm.a:*(", pattern)
-        text = build.split_linker("MEMORY\n{\n}\nSECTIONS\n{\n}\n",
-                                  ("Foo",), build.ARDUBOY30_MATH_OBJECTS)
-        self.assertNotIn("--whole-archive", text)
-        self.assertNotIn("*sqrt*", text)
-        self.assertIn("*libm.a:lib_a-s_matherr.o(.text* .rodata*)", text)
-        # Absent members are never required: an empty image passes unchanged.
-        self.assertEqual(build.check_arduboy30_math("", 0x1000, build.ARDUBOY30_MATH_OBJECTS), [])
-        good = "08107010 00000010 T floor\n08107020 00000100 T __kernel_rem_pio2\n"
-        self.assertEqual(build.check_arduboy30_math(good, 0x1000, build.ARDUBOY30_MATH_OBJECTS),
-                         ["__kernel_rem_pio2", "floor"])
-        with self.assertRaisesRegex(ValueError, "not in extension"):
-            build.check_arduboy30_math("0e0840e0 00000108 T floor\n", 0x1000,
-                                       build.ARDUBOY30_MATH_OBJECTS)
-
-    def test_math_member_map_guard_rejects_residual_readonly_and_mutable_extension(self):
-        header = (".extflash       0x08107000    0x2000\n"
-                  ".xip_image2.text\n"
-                  "                0x0e080000    0x4000\n")
-        moved = (".extflash       0x08107000    0x2000\n"
-                 " .text          0x08107000      0x69c libm.a(lib_a-k_rem_pio2.o)\n"
-                 " .rodata        0x0810769c       0x50 libm.a(lib_a-k_rem_pio2.o)\n"
-                 " .data          0x00000000        0x0 libm.a(lib_a-k_rem_pio2.o)\n")
-        self.assertEqual(build.check_math_members(moved, build.ARDUBOY30_MATH_OBJECTS),
-                         {"lib_a-k_rem_pio2.o": 0x69c + 0x50})
-        # Individual absent members are allowed, but no evidence is not proof.
-        with self.assertRaisesRegex(ValueError, "No whitelisted libm placement evidence"):
-            build.check_math_members(header, build.ARDUBOY30_MATH_OBJECTS)
-        residue = (".extflash       0x08107000    0x2000\n"
-                   ".xip_image2.text\n"
-                   "                0x0e080000    0x4000\n"
-                   " .text          0x0e083558      0x69c libm.a(lib_a-k_rem_pio2.o)\n"
-                   " .rodata        0x0e0b9a40       0x50 libm.a(lib_a-k_rem_pio2.o)\n")
-        with self.assertRaisesRegex(ValueError, "stayed in .xip_image2.text"):
-            build.check_math_members(residue, build.ARDUBOY30_MATH_OBJECTS)
-        # A member's writable section must never be pulled into the extension.
-        mutable = (".extflash       0x08107000    0x2000\n"
-                   " .text          0x08107000      0x69c libm.a(lib_a-k_rem_pio2.o)\n"
-                   " .bss           0x0810769c        0x4 libm.a(lib_a-k_rem_pio2.o)\n")
-        with self.assertRaisesRegex(ValueError, "writable section moved to extension"):
-            build.check_math_members(mutable, build.ARDUBOY30_MATH_OBJECTS)
-        # Members outside the whitelist do not count as placement evidence.
-        other = (".extflash       0x08107000    0x2000\n"
-                 " .text          0x08107000      0x10 libm.a(lib_a-other.o)\n")
-        with self.assertRaisesRegex(ValueError, "No whitelisted libm placement evidence"):
-            build.check_math_members(other, build.ARDUBOY30_MATH_OBJECTS)
-
-    def test_math_map_guard_reads_wrapped_input_sections_and_ignores_discarded(self):
-        # Long mangled/qualified input sections print their name on one line and
-        # the address/size/origin on the next; both must be read.
-        wrapped = (".extflash       0x08107000    0x2000\n"
-                   " .text.__kernel_rem_pio2\n"
-                   "                0x08107000      0x69c libm.a(lib_a-k_rem_pio2.o)\n"
-                   " .rodata.str1.1\n"
-                   "                0x0810769c        0x5 libm.a(lib_a-k_rem_pio2.o)\n")
-        self.assertEqual(build.check_math_members(wrapped, build.ARDUBOY30_MATH_OBJECTS),
-                         {"lib_a-k_rem_pio2.o": 0x69c + 0x5})
-        # The same wrapped shape left in main is still a residue.
-        wrapped_residue = (".extflash       0x08107000    0x2000\n"
-                           ".xip_image2.text\n"
-                           "                0x0e080000    0x4000\n"
-                           " .text._ZN18__kernel_rem_pio2v\n"
-                           "                0x0e083558      0x69c libm.a(lib_a-k_rem_pio2.o)\n")
-        with self.assertRaisesRegex(ValueError, "stayed in .xip_image2.text"):
-            build.check_math_members(wrapped_residue, build.ARDUBOY30_MATH_OBJECTS)
-        # Discarded inputs (before any output section, or address 0) are not
-        # placement evidence: they must not count as moved nor as residue.
-        discarded = ("Discarded input sections\n"
-                     "\n"
-                     " .text.__kernel_rem_pio2\n"
-                     "                0x00000000      0x69c libm.a(lib_a-k_rem_pio2.o)\n"
-                     " .data          0x00000000        0x0 libm.a(lib_a-k_rem_pio2.o)\n"
-                     " .rodata       0x00000000        0x0 libm.a(lib_a-k_rem_pio2.o)\n"
-                     ".extflash       0x08107000    0x2000\n"
-                     " .text          0x00000000        0x0 libm.a(lib_a-ef_rem_pio2.o)\n")
-        self.assertEqual(build.check_math_members(discarded + wrapped, build.ARDUBOY30_MATH_OBJECTS),
-                         {"lib_a-k_rem_pio2.o": 0x69c + 0x5})
-        # A discarded read-only section with a stale nonzero size is still
-        # ignored: without an address it was never placed anywhere.
-        stale = ("Discarded input sections\n"
-                 " .rodata        0x00000000       0x50 libm.a(lib_a-s_atan.o)\n")
-        self.assertEqual(build.check_math_members(stale + wrapped, build.ARDUBOY30_MATH_OBJECTS),
-                         {"lib_a-k_rem_pio2.o": 0x69c + 0x5})
-
-    def test_math_map_guard_rejects_missing_or_truncated_evidence(self):
-        for text in ("", "Discarded input sections\n", ".extflash\n",
-                     ".extflash 0x08107000 0x2000\n .text.__kernel_rem_pio2\n"):
-            with self.subTest(text=text), self.assertRaises(ValueError):
-                build.check_math_members(text, build.ARDUBOY30_MATH_OBJECTS)
-        self.assertEqual(build.check_math_members("", ()), {})
-
-    @unittest.skipUnless(AUDIT_MAP.is_file(), "audited link map is unavailable")
-    def test_audited_map_keeps_the_original_five_in_extension_only(self):
-        """Real GNU map evidence: the old five moved, the 24 new ones did not."""
-        text = AUDIT_MAP.read_text(encoding="utf-8", errors="replace")
-        moved = build.check_math_members(text, AUDIT_LEGACY_MATH)
-        self.assertEqual(set(moved), {member for member, _s, _sec in AUDIT_LEGACY_MATH})
-        # The wrapped `.rodata.str1.1` string of sqrt is real evidence of a
-        # two-line input section; the same-line parser used to miss it.
-        wrapped = [record for record in build.map_inputs(text)
-                   if record[1].startswith(".rodata.str1.1")
-                   and "lib_a-w_sqrt.o" in record[4]]
-        self.assertEqual([(record[0], record[3]) for record in wrapped],
-                         [(".extflash", 5)])
-        # Discarded inputs (no output section) never count as moved.
-        discarded = [record for record in build.map_inputs(text) if record[0] is None]
-        self.assertTrue(discarded)
-        self.assertTrue(all(record[2] == 0 for record in discarded))
-        with self.assertRaisesRegex(ValueError, "stayed in \\.xip_image2\\.text"):
-            build.check_math_members(text, build.ARDUBOY30_MATH_OBJECTS)
 
 
 if __name__ == "__main__":

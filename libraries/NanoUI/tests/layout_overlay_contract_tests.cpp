@@ -1,5 +1,6 @@
 // Focused contracts for original overlay/composite widgets.
 #include <NanoUI.h>
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,6 +96,114 @@ void checkCarousel(OverlayCanvas& canvas) {
     // Carousel owns both dynamically allocated probes until its destructor.
 }
 
+class LauncherCanvas final : public Canvas {
+   public:
+    using Frame = std::array<uint8_t, 1024>;
+    Frame pixels{}, flushed{};
+    unsigned flushes = 0;
+    void clear() override { pixels.fill(0); }
+    void display() override {
+        flushed = pixels;
+        ++flushes;
+    }
+    int16_t width() override { return 128; }
+    int16_t height() override { return 64; }
+    void drawPixel(int16_t x, int16_t y, uint16_t color) override {
+        const Rect clip = getClipRect();
+        if (x < 0 || y < 0 || x >= 128 || y >= 64 || x < clip.left || x >= clip.right ||
+            y < clip.top || y >= clip.bottom)
+            return;
+        auto& byte = pixels[(y / 8) * 128 + x];
+        const uint8_t bit = 1u << (y % 8);
+        if (color == C_INVERT)
+            byte ^= bit;
+        else if (color == C_WHITE)
+            byte |= bit;
+        else
+            byte &= ~bit;
+    }
+};
+
+class LauncherFixtureApp final : public Application {
+   public:
+    const char* getAppName() override { return "Launcher child"; }
+    Widget* buildUI() override { return new Button(new Text("APP", 8), [] {}); }
+};
+
+class LauncherFixture final : public Application {
+   public:
+    int builds = 0;
+    const char* getAppName() override { return "Launcher fixture"; }
+    Widget* buildUI() override {
+        ++builds;
+        return new PageTransition(
+            new ModernMenu(
+                {icon("B", [] {}), icon("W", [] {}), icon("G", [] {}),
+                 icon("S", [] { AppManager::tryLaunchCooperativePage(new LauncherFixtureApp); })},
+                {"BLE", "WIFI", "GAMES", "SDK APP"}, "launcher_main"),
+            TransitionType::FadeOutIn);
+    }
+
+   private:
+    static Widget* icon(const char* label, VoidCallback click) {
+        return new Button(new Container(new Text(label, 8), 28, 28, 0, false, 2), click);
+    }
+};
+
+void checkLauncherReturn() {
+    const unsigned cadences[][4] = {
+        {1, 1, 1, 1}, {4, 4, 4, 4}, {8, 8, 8, 8}, {16, 16, 16, 16}, {20, 20, 20, 20},
+        {25, 25, 25, 25}, {30, 30, 30, 30}, {32, 32, 32, 32}, {38, 38, 38, 38},
+        {39, 39, 39, 39}, {40, 40, 40, 40}, {8, 25, 17, 32}, {33, 12, 20, 7},
+    };
+    for (const auto& cadence : cadences) {
+        LauncherCanvas canvas;
+        WindowManager wm(&canvas, nullptr);
+        AppManager::init(&canvas, nullptr);
+        auto* launcher = new LauncherFixture;
+        AppManager::launch(launcher);
+        auto settle = [&] {
+            const unsigned start = canvas.flushes;
+            const auto deadline = fakeTicks + 3000;
+            for (unsigned i = 0; fakeTicks < deadline; ++i) {
+                fakeTicks += cadence[i % 4];
+                wm.drawFrame();
+            }
+            CHECK(canvas.flushes > start);
+            const unsigned end = canvas.flushes;
+            for (unsigned i = 0; i < 16; ++i) {
+                fakeTicks += cadence[i % 4];
+                wm.drawFrame();
+            }
+            CHECK(canvas.flushes == end);
+            return canvas.flushed;
+        };
+        const auto first = settle();
+        for (int row = 0; row < 3; ++row) {
+            wm.dispatchEvent({EVT_DOWN, 0});
+            settle();
+        }
+        const auto before = canvas.flushed;
+        CHECK(before != first);
+        const auto key = NanoUI::makeStateKey("launcher_main");
+        CHECK(wm.getState(key, -1) == 3);
+        wm.dispatchEvent({EVT_OK, 0});
+        CHECK(wm.getStackSize() == 2);
+        CHECK(settle() != before);
+        wm.dispatchEvent({EVT_BACK, 0});
+        CHECK(wm.getStackSize() == 1 && wm.getPageOwner() == launcher);
+        CHECK(launcher->builds == 2 && wm.getState(key, -1) == 3);
+        const auto after = settle();
+        unsigned changedBytes = 0;
+        for (size_t i = 0; i < before.size(); ++i)
+            changedBytes += before[i] != after[i];
+        std::printf("launcher cadence %u/%u/%u/%u ms: changed OLED bytes=%u\n", cadence[0],
+                    cadence[1], cadence[2], cadence[3], changedBytes);
+        CHECK(before == after);
+        AppManager::shutdown();
+    }
+}
+
 void checkImageMenu(OverlayCanvas& canvas) {
     RenderImageMenu empty(nullptr, 0);
     empty.layout(BoxConstraints::loose({13, 4}));
@@ -166,6 +275,7 @@ int main() {
     HAL_Time::init(getTicks, nullptr);
     OverlayCanvas canvas;
     checkCarousel(canvas);
+    checkLauncherReturn();
     checkImageMenu(canvas);
     checkTransition(canvas);
     checkPopup(canvas);

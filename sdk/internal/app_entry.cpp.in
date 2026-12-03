@@ -1,0 +1,9 @@
+#include "crabit_sdk_app_launch.h"
+
+// Include the selected App directly, without adding its directory to any
+// firmware or preview target's header search path.
+#include "@CRABIT_SDK_APP_DIR@/app.h"
+
+const char* crabit::sdk::internal::launchSelectedApp() {
+    return launchApp(crabitSdkCreateApp);
+}

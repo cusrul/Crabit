@@ -4,11 +4,17 @@
 #include "../../src/NanoUI.h"
 #include "../../src/main_entry.h"
 #include "../../src/CrabitBuildProfile.h"
+#if defined(CRABIT_BW16_SDK_APP) && CRABIT_BW16_SDK_APP
+// Staged by tools/build_bw16_split_games.py --sdk-app: the same checked entry
+// the STM32 firmware and the Windows preview use. Ordinary images never see it.
+#include "../../src/sdk_internal/crabit_sdk_app_launch.h"
+#endif
 #if CRABIT_BW16_ENABLE_NETWORK_SYNC
 #include "../../src/network_ui/strings.h"
 #endif
 #include "../../config.h"
 #include "../../RadioSvc.h"
+#include <functional>
 #include <stdio.h>
 #include <string.h>
 
@@ -461,7 +467,12 @@ public:
 // 一级菜单 (ModernMenu)
 // ==========================================
 class LauncherApp : public Application {
+    std::function<bool()> returnToStm32;
+
 public:
+    explicit LauncherApp(std::function<bool()> returnAction = {})
+        : returnToStm32(returnAction) {}
+
     const char* getAppName() override { return "应用菜单"; }
     
     Widget* buildUI() override {
@@ -491,6 +502,27 @@ public:
         icons.push_back(new Button(new Container(new Row(std::vector<Widget*>{new Spacer(), new Image(icon_folder_main, 16, 16), new Spacer()}), 28, 28, 0, false, 2), [](){ AppManager::launch(new SystemFolderApp()); }));
         titles.push_back("系统设置");
 #endif
+
+        // 5. SDK App：only an image built with --sdk-app has the staged entry, so
+        // the row can never appear without a real App behind it. The factory,
+        // mode and lifecycle checks stay in the shared launch helper.
+#if defined(CRABIT_BW16_SDK_APP) && CRABIT_BW16_SDK_APP
+        // Terminal-style glyph, same shape as the STM32 entry; nothing in a
+        // default image references it.
+        static const uint8_t icon_sdk_main[] = { 0x00, 0x00, 0x3f, 0xfc, 0x20, 0x04, 0x20, 0x04, 0x22, 0x04, 0x21, 0x04, 0x20, 0x84, 0x21, 0x44, 0x22, 0x24, 0x20, 0x04, 0x20, 0x7c, 0x20, 0x04, 0x20, 0x04, 0x3f, 0xfc, 0x00, 0x00, 0x00, 0x00 };
+        icons.push_back(new Button(new Container(new Row(std::vector<Widget*>{new Spacer(), new Image(icon_sdk_main, 16, 16), new Spacer()}), 28, 28, 0, false, 2), [](){
+            if (!crabit::sdk::internal::launchSelectedApp()) Popup::showToast("SDK APP FAILED");
+        }));
+        titles.push_back("SDK APP");
+#endif
+
+        if (returnToStm32) {
+            icons.push_back(new Button(new Container(new Text("EXIT", 8), 28, 28, 0, false, 2),
+                [this]() {
+                    if (!returnToStm32()) Popup::showToast("SEND FAILED");
+                }));
+            titles.push_back("返回 STM32");
+        }
 
         if (icons.empty()) {
 #if CRABIT_BW16_ENABLE_NETWORK_SYNC
