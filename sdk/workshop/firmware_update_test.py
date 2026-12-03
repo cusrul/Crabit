@@ -489,6 +489,7 @@ def test_flash_bw16_pins_all_three_images_and_the_loader(monkeypatch, tmp_path):
     assert "--serial" in command
     assert command[command.index("--serial") + 1] == "ABC123"
     assert "--retire-ota2" in command
+    assert "--bw16-fast" in command
     assert command[command.index("--expect-loader-sha256") + 1] == _digest(LOADER)
     assert command[command.index("--expect-main-sha256") + 1] == _digest(MAIN)
     assert result["main_sha256"] == _digest(MAIN)

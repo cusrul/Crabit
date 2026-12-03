@@ -1099,6 +1099,7 @@ def flash_bw16(
             serial,
             "--bw16-flashloader",
             str(loader),
+            "--bw16-fast",
             "--expect-main-sha256",
             checked["main"]["sha256"],
             "--expect-extension-sha256",

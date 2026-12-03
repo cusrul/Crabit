@@ -1198,6 +1198,9 @@ def flash_recovery(args, receipt, spec):
 
 def flash_bw16_artifact(args, receipt, spec):
     legacy_unmanaged_ble = bool(getattr(args, "legacy_unmanaged_ble", False))
+    fast = getattr(args, "bw16_fast", False)
+    if fast and legacy_unmanaged_ble:
+        raise ValueError("High-speed BW16 requires managed BLE stop")
     for name in (
         "from_rom_dfu",
         "sha256",
@@ -1210,7 +1213,7 @@ def flash_bw16_artifact(args, receipt, spec):
         if getattr(args, name, None):
             raise ValueError("STM32 options are not accepted for BW16 artifacts")
     if not args.execute and (
-        legacy_unmanaged_ble
+        legacy_unmanaged_ble or fast
         or any(getattr(args, name, None) for name in ("serial", "port", *BW16_WRITE_OPTIONS))
     ):
         raise ValueError("BW16 device and writer options require --execute")
@@ -1254,6 +1257,18 @@ def flash_bw16_artifact(args, receipt, spec):
     if getattr(args, "port", None):
         argv += ["--port", args.port]
     with redirect_stdout(sys.stderr):
+        if fast:
+            speed = ["--baud", "921600"]
+            preflight = [
+                "--preflight", "--auto-bridge", "--serial", serial, *speed,
+                "--flashloader", str(options["bw16_flashloader"]),
+                "--expect-loader-sha256", options["expect_loader_sha256"],
+            ]
+            if getattr(args, "port", None):
+                preflight += ["--port", args.port]
+            if writer.main(preflight):
+                raise ValueError("BW16 921600 RAM preflight failed; no flash write requested.")
+            argv += speed
         if writer.main(argv):
             raise ValueError(
                 f"Guarded BW16 write failed; inspect {options['receipt']}. Do not retry."
@@ -1287,7 +1302,9 @@ def flash(args):
         raise ValueError("--legacy-unmanaged-ble is only accepted for a bw16-experience artifact")
     if spec.get("target") == BW16_TARGET:
         return flash_bw16_artifact(args, receipt, spec)
-    if any(getattr(args, name, None) for name in BW16_WRITE_OPTIONS):
+    if getattr(args, "bw16_fast", False) or any(
+        getattr(args, name, None) for name in BW16_WRITE_OPTIONS
+    ):
         raise ValueError("BW16 writer options require a bw16-experience artifact")
     if spec.get("target") == A7_TARGET:
         return flash_a7(args, receipt, spec)
@@ -1502,6 +1519,7 @@ def main(argv=None):
     )
     bw16 = swd.add_argument_group("BW16 guarded write options")
     bw16.add_argument("--bw16-flashloader", type=Path, help="Path to the pinned RAM flashloader")
+    bw16.add_argument("--bw16-fast", action="store_true", help="Require a 921600 RAM preflight before writing")
     for member in ("main", "extension", "loader"):
         bw16.add_argument(f"--expect-{member}-sha256", help=f"Pinned SHA-256 of BW16 {member}")
     bw16.add_argument("--retire-ota2", action="store_true", help="Acknowledge no OTA2 A/B fallback")

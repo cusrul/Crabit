@@ -95,6 +95,8 @@ A7 增量更新；`build/first-flash` 的 stock 镜像只用于恢复旧表。�
 随附 BW16 镜像的 release 还会固定 Realtek RAM loader 的
 `bw16.flashloader_sha256`；工坊在任何擦除之前，会测量本地
 `imgtool_flashloader_amebad.bin` 是否与该固定值一致。
+工坊以 921600 波特传输 BW16 镜像。写入前先对同一 USB 序列号执行仅加载到 RAM 的
+高速预检；预检失败则不擦写，也不自动降速重试。
 
 Android 本地验收包在构建前设置环境变量 `CRABIT_BW16_LOADER`，指向现有
 Realtek `ameba_d_tools/1.1.3/imgtool_flashloader_amebad.bin`，再执行既有的

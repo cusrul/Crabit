@@ -1156,6 +1156,25 @@ class AppSdkTest(unittest.TestCase):
                     sdk.flash(argparse.Namespace(**live_args))
                 write.assert_called_once()
 
+            fast_args = argparse.Namespace(**live_args, bw16_fast=True)
+            with patch.object(writer, "main", side_effect=(0, 0)) as write:
+                self.assertTrue(sdk.flash(fast_args)["written"])
+                preflight, execute = [call.args[0] for call in write.call_args_list]
+                self.assertIn("--preflight", preflight)
+                self.assertNotIn("--execute", preflight)
+                self.assertIn("--execute", execute)
+                for argv in (preflight, execute):
+                    self.assertIn("--auto-bridge", argv)
+                    self.assertEqual(argv[argv.index("--baud") + 1], "921600")
+                    self.assertEqual(argv[argv.index("--serial") + 1], live_args["serial"])
+                    self.assertEqual(argv[argv.index("--expect-loader-sha256") + 1],
+                                     live_args["expect_loader_sha256"])
+            with patch.object(writer, "main", return_value=1) as write:
+                with self.assertRaisesRegex(ValueError, "RAM preflight failed"):
+                    sdk.flash(fast_args)
+                write.assert_called_once()
+                self.assertIn("--preflight", write.call_args.args[0])
+
             # Exercise the real writer's argument parser, pins and receipts;
             # only USB identity enumeration and the write transport are faked.
             loader = b"test flashloader"
